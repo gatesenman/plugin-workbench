@@ -119,7 +119,8 @@ function defaultIo() {
 }
 function whichIn(cmd, env, plat, io) {
   if (cmd.includes('/') || cmd.includes('\\')) return io.exists(cmd) ? cmd : null;
-  const dirs = String(env.PATH || env.Path || '').split(plat === 'win32' ? ';' : ':').filter(Boolean);
+  // Windows 的 PATH 条目可能带引号（"C:\Program Files\x"）或首尾空格，需先清理再拼路径
+  const dirs = String(env.PATH || env.Path || '').split(plat === 'win32' ? ';' : ':').map(d => d.trim().replace(/^"(.*)"$/, '$1')).filter(Boolean);
   const exts = plat === 'win32' ? ['.exe', '.cmd', '.bat', ''] : [''];
   for (const d of dirs) for (const e of exts) { const p = joinP(plat, d, cmd + e); if (io.exists(p)) return p; }
   return null;
