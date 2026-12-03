@@ -1,79 +1,52 @@
-# PluginWorkbench
+# Plugin Workbench
 
-**1.3.0** · 插件研发工作台：从意图、计划、生成代码到发布，用智能体辅助开发浏览器、编辑器和其他平台插件。
+**English** · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Português](README.pt.md) · [Русский](README.ru.md)
 
-## 界面截图
+Agent-assisted workbench for building and publishing plugins
 
-![首页](screenshots/v1.2/01-home-demo-banner.png)
+**1.3.0** · A plugin development workbench: go from intent and plan through generated code to publish, with agents helping build browser, editor, and other plugins.
 
-*首页 / Home*
+*Home*
 
-![意图卡片](screenshots/v1.2/02-intent-cards.png)
+*Intent cards*
 
-*意图卡片 / Intent cards*
+*Code editor tab*
 
-![代码编辑](screenshots/v1.2/06-code-tab-editor.png)
+*Publish center*
 
-*代码编辑 / Code editor tab*
+- Guided flow: prompt → intent → editable plan → agent run → code tab → iterate → ship.
+- Example targets include browser extensions, VS Code / DingTalk, Excel, inventory tools, and Blender scripts.
+- Install wizard, environment detection, checkpoint diffs, an AI wizard, and a publish center.
 
-![发布中心](screenshots/biz-e2e/47-99-publish-center.png)
+- JavaScript / Electron (the repository root)
 
-*发布中心 / Publish center*
-
-## 功能特性
-
-- 向导式流程：提示词 → 意图 → 计划（可编辑）→ 智能体运行 → 代码页 → 迭代 → 发布。
-- 覆盖多种目标形态（例如浏览器翻译扩展、VS Code / 钉钉、Excel、库存、Blender 脚本等示例流程）。
-- 安装向导、环境检测、检查点 diff、AI 向导与发布说明。
-
-## 技术栈
-
-- JavaScript / Electron（仓库根目录）
-
-## 从源码运行
-
-源码在仓库根目录。本仓库不包含安装包。
+Source is at the repository root. This repository does not include installers.
 
 ```bash
 npm install
-# 按该目录 README 启动开发或桌面端
 ```
-## 文档
+
 - [docs/product-review.md](docs/product-review.md)
 
-## 贡献
-
-欢迎通过 Issue 和 Pull Request 参与，详见 [CONTRIBUTING.md](CONTRIBUTING.md)。安全问题请按 [SECURITY.md](SECURITY.md) 私下报告。参与时请遵守 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)。
-
-## 许可证
-
-本仓库尚未附带 LICENSE 文件，许可证未指定。
-
----
-
-## English
-
-# Plugin Workbench
-
-**1.3.0** · A plugin development workbench: go from intent and plan through generated code to publish, with agents helping build browser, editor, and other plugins.
+Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md). Please report vulnerabilities privately via [SECURITY.md](SECURITY.md). This project follows [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 
 ## Screenshots
 
 ![Home](screenshots/v1.2/01-home-demo-banner.png)
 
-*首页 / Home*
+*Home*
 
 ![Intent cards](screenshots/v1.2/02-intent-cards.png)
 
-*意图卡片 / Intent cards*
+*Intent cards*
 
 ![Code editor tab](screenshots/v1.2/06-code-tab-editor.png)
 
-*代码编辑 / Code editor tab*
+*Code editor tab*
 
 ![Publish center](screenshots/biz-e2e/47-99-publish-center.png)
 
-*发布中心 / Publish center*
+*Publish center*
 
 ## Features
 
@@ -81,26 +54,29 @@ npm install
 - Example targets include browser extensions, VS Code / DingTalk, Excel, inventory tools, and Blender scripts.
 - Install wizard, environment detection, checkpoint diffs, an AI wizard, and a publish center.
 
-## Tech stack
+## Requirements
 
 - JavaScript / Electron（the repository root）
 
-## Getting started
+## Installation
 
 Source is at the repository root. This repository does not include installers.
 
 ```bash
 npm install
-# Start dev or desktop mode as that README describes
-```
-## Documentation
 
-- [docs/product-review.md](docs/product-review.md)
+## Tech stack
+
+- JavaScript / Electron（the repository root）
 
 ## Contributing
 
-Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md). Please report vulnerabilities privately via [SECURITY.md](SECURITY.md). This project follows [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md). Please report security issues privately as described in [SECURITY.md](SECURITY.md), and follow [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) when participating.
+
+## Security
+
+Please report vulnerabilities privately via [GitHub Security Advisories](https://github.com/gatesenman/plugin-workbench/security/advisories/new). Do not open public issues for security reports. See [SECURITY.md](SECURITY.md).
 
 ## License
 
-No LICENSE file is included in this repository; the license is unspecified.
+This project is licensed under the MIT license. See the [LICENSE](LICENSE) file for details.
