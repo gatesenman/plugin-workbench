@@ -5,10 +5,19 @@ const HIST = '.pluginide-history';
 
 // —— 项目资料（喂给 AI 提示词）——
 function docs(name) { return L().meta(name).contextDocs || []; }
+const NAMED_ENTITIES = { nbsp: ' ', lt: '<', gt: '>', quot: '"', apos: "'", amp: '&', ndash: '–', mdash: '—', hellip: '…', lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”' };
+// 单次解码（&amp;lt; 只会变成 &lt;，不会二次解码）；数字实体 &#8217; / &#x2014; 也能还原
+function decodeEntity(whole, e) {
+  if (e[0] === '#') {
+    const cp = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+    return Number.isInteger(cp) && cp > 0 && cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff) ? String.fromCodePoint(cp) : whole;
+  }
+  return NAMED_ENTITIES[e.toLowerCase()] ?? whole;
+}
 function htmlToText(html) {
   return String(html).replace(/<script[\s\S]*?<\/script>/gi, ' ').replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
-    .replace(/<(br|p|div|li|h[1-6]|tr)[^>]*>/gi, '\n').replace(/<[^>]+>/g, ' ')
-    .replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&')
+    .replace(/<(br|p|div|li|h[1-6]|tr)\b[^>]*>/gi, '\n').replace(/<[^>]+>/g, ' ')
+    .replace(/&(#x[0-9a-f]+|#\d+|nbsp|lt|gt|quot|apos|amp|ndash|mdash|hellip|lsquo|rsquo|ldquo|rdquo);/gi, (m, e) => decodeEntity(m, e))
     .replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim();
 }
 async function addDoc(name, { title, text, url }) {
