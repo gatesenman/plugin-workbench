@@ -4,7 +4,8 @@ const archiver = require('archiver');
 const registry = require('./registry'), templates = require('./templates'), llm = require('./llm'), ai = require('./ai'), toolchain = require('./toolchain');
 const META = '.pluginide.json', HIST = '.pluginide-history';
 const root = () => { const r = process.env.PLUGIN_IDE_WORKSPACE || path.join(require('os').homedir(), 'PluginIDE-Projects'); fs.mkdirSync(r, { recursive: true }); return r; };
-const pdir = (name) => { const d = path.join(root(), name); if (!d.startsWith(root())) throw new Error('bad path'); return d; };
+// 项目目录必须严格位于工作区之内：不能等于工作区本身，也不能是仅前缀相同的兄弟目录（如 ../Projects-evil）
+const pdir = (name) => { const r = path.resolve(root()), d = path.resolve(r, String(name ?? '')); if (d === r || !d.startsWith(r + path.sep)) throw new Error('bad path'); return d; };
 const meta = (name) => JSON.parse(fs.readFileSync(path.join(pdir(name), META), 'utf8'));
 const saveMeta = (name, m) => fs.writeFileSync(path.join(pdir(name), META), JSON.stringify(m, null, 2));
 const IGN = new Set(['build', 'dist', 'node_modules', '.git', META, HIST, '__pycache__']);
