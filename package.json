@@ -13,6 +13,7 @@
     "dist:dir": "electron-builder --linux dir",
     "dist:win": "electron-builder --win nsis dir --x64",
     "dist:mac": "electron-builder --mac dmg",
+    "test:node": "node --test tests/node/*.node-test.mjs",
     "test:unit": "node tests/ai.unit.js && node tests/agent.unit.js && node tests/extras.unit.js && node tests/hosts.unit.js",
     "test:all": "npm run test:unit && playwright test",
     "setup:win": "PLUGIN_IDE_SETUP_TARGET=win bash scripts/setup-ide.sh",
