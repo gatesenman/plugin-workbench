@@ -295,10 +295,10 @@ function publish(name, { dryRun = true, credentials } = {}) {
   const mm = meta(name); mm.releases = [...(mm.releases || []), { version: m.version, at: manifest.generatedAt, dryRun: true }]; saveMeta(name, mm); return { ...r, manifest, explain: ex };
 }
 function bump(name, level = 'patch') {
-  const m = meta(name), a = registry.resolve(m.vendorId), [x, y, z] = m.version.split('.').map(Number);
+  const m = meta(name), a = registry.resolve(m.vendorId), [x, y, z] = String(m.version).split(/[-+]/)[0].split('.').map(n => parseInt(n, 10) || 0); // 预发布后缀（0.0.1-beta）不得变成 NaN
   const nv = level === 'major' ? `${x + 1}.0.0` : level === 'minor' ? `${x}.${y + 1}.0` : `${x}.${y}.${z + 1}`;
   const touched = [];
-  for (const f of files(name)) { if (!/\.(json|xml|toml|php|txt|kts|csproj|py|yml)$/.test(f)) continue; const t = readFile(name, f); const esc = m.version.replace(/\./g, '\\.');
+  for (const f of files(name)) { if (!/\.(json|xml|toml|php|txt|kts|csproj|py|yml)$/.test(f)) continue; const t = readFile(name, f); const esc = String(m.version).replace(/[.+*?^${}()|[\]\\-]/g, '\\$&') + '(?![0-9]|\\.[0-9])'; // 版本号后不能紧跟数字（1.0.1 不得命中 1.0.10）
     let n = t.replace(new RegExp(`(["']?version["']?\\s*[:=]\\s*["']?)${esc}`, 'gi'), `$1${nv}`).replace(new RegExp(`(Version[">: ]+\\s*)${esc}`, 'g'), `$1${nv}`).replace(new RegExp(`AppVersion="${esc}"`, 'g'), `AppVersion="${nv}"`);
     if (f.endsWith('.py')) n = n.replace(`"version": (${m.version.split('.').join(', ')})`, `"version": (${nv.split('.').join(', ')})`);
     if (n !== t) { writeFile(name, f, n); touched.push(f); } }
