@@ -31,9 +31,9 @@ test('预发布版本号（0.0.1-beta）不再产生 NaN', () => {
   const p = path.join(ws, n, 'package.json');
   const j = pkg(n); j.version = '0.0.1-beta'; fs.writeFileSync(p, JSON.stringify(j, null, 2));
   const m = L.meta(n); m.version = '0.0.1-beta'; L.saveMeta(n, m);
-  L.bump(n, 'minor');
-  assert.equal(L.meta(n).version, '0.1.0');
-  assert.equal(pkg(n).version, '0.1.0');
+  L.bump(n, 'patch');
+  assert.equal(L.meta(n).version, '0.0.2');
+  assert.equal(pkg(n).version, '0.0.2');
   assert.ok(!/NaN/.test(fs.readFileSync(p, 'utf8')));
 });
 test('major / minor 规则', () => {

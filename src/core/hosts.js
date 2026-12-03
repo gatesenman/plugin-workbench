@@ -104,7 +104,8 @@ function globPaths(pattern, io) {
   }
   return bases.filter(p => io.exists(p)).sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
 }
-const verFrom = s => (String(s || '').match(/\b(\d{4}|\d+\.\d+(?:\.\d+)*)\b/) || [])[1] || '';
+// 点分版本优先（2024.1.3 不能被 \d{4} 抢先截成 2024）；纯四位数字只作年份型版本（如 Office 2019）回退
+const verFrom = s => (String(s || '').match(/\b(\d+(?:\.\d+)+|\d{4})\b/) || [])[1] || '';
 const dirOf = (p, plat) => (plat === 'win32' ? path.win32 : path.posix).dirname(p);
 const joinP = (plat, ...a) => (plat === 'win32' ? path.win32 : path.posix).join(...a);
 
