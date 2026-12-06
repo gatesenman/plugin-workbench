@@ -65,6 +65,8 @@ Source is at the repository root. This repository does not include installers.
 ```bash
 npm install
 
+```
+
 ## Tech stack
 
 - JavaScript / Electron（the repository root）

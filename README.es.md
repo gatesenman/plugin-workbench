@@ -65,6 +65,8 @@ El código está en la raíz del repositorio. Este repositorio no incluye instal
 ```bash
 npm install
 
+```
+
 ## Stack tecnológico
 
 - JavaScript / Electron (la raíz del repositorio)
