@@ -65,6 +65,8 @@ npm install
 ```bash
 npm install
 
+```
+
 ## Технологии
 
 - JavaScript / Electron (корень репозитория)

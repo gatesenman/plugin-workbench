@@ -65,6 +65,8 @@ Les sources sont à la racine du dépôt. Ce dépôt ne contient pas d'installeu
 ```bash
 npm install
 
+```
+
 ## Pile technique
 
 - JavaScript / Electron (la racine du dépôt)

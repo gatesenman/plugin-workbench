@@ -66,6 +66,8 @@ npm install
 ```bash
 npm install
 
+```
+
 ## 技术栈
 
 - JavaScript / Electron（the repository root）

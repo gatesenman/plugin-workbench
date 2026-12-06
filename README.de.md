@@ -65,6 +65,8 @@ Der Quellcode liegt im Wurzelverzeichnis des Repositories. Dieses Repository ent
 ```bash
 npm install
 
+```
+
 ## Technik
 
 - JavaScript / Electron (das Wurzelverzeichnis des Repositories)

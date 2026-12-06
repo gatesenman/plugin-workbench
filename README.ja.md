@@ -65,6 +65,8 @@ Issue とプルリクエストを歓迎します。[CONTRIBUTING.md](CONTRIBUTIN
 ```bash
 npm install
 
+```
+
 ## 技術スタック
 
 - JavaScript / Electron（リポジトリのルート）

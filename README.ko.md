@@ -65,6 +65,8 @@ npm install
 ```bash
 npm install
 
+```
+
 ## 기술 스택
 
 - JavaScript / Electron（저장소 루트）
