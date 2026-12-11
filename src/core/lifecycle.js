@@ -4,7 +4,8 @@ const archiver = require('archiver');
 const registry = require('./registry'), templates = require('./templates'), llm = require('./llm'), ai = require('./ai'), toolchain = require('./toolchain');
 const META = '.pluginide.json', HIST = '.pluginide-history';
 const root = () => { const r = process.env.PLUGIN_IDE_WORKSPACE || path.join(require('os').homedir(), 'PluginIDE-Projects'); fs.mkdirSync(r, { recursive: true }); return r; };
-const pdir = (name) => { const d = path.join(root(), name); if (!d.startsWith(root())) throw new Error('bad path'); return d; };
+// 项目目录必须严格位于工作区之内：不能等于工作区本身，也不能是仅前缀相同的兄弟目录（如 ../Projects-evil）
+const pdir = (name) => { const r = path.resolve(root()), d = path.resolve(r, String(name ?? '')); if (d === r || !d.startsWith(r + path.sep)) throw new Error('bad path'); return d; };
 const meta = (name) => JSON.parse(fs.readFileSync(path.join(pdir(name), META), 'utf8'));
 const saveMeta = (name, m) => fs.writeFileSync(path.join(pdir(name), META), JSON.stringify(m, null, 2));
 const IGN = new Set(['build', 'dist', 'node_modules', '.git', META, HIST, '__pycache__']);
@@ -294,10 +295,10 @@ function publish(name, { dryRun = true, credentials } = {}) {
   const mm = meta(name); mm.releases = [...(mm.releases || []), { version: m.version, at: manifest.generatedAt, dryRun: true }]; saveMeta(name, mm); return { ...r, manifest, explain: ex };
 }
 function bump(name, level = 'patch') {
-  const m = meta(name), a = registry.resolve(m.vendorId), [x, y, z] = m.version.split('.').map(Number);
+  const m = meta(name), a = registry.resolve(m.vendorId), [x, y, z] = String(m.version).split(/[-+]/)[0].split('.').map(n => parseInt(n, 10) || 0); // 预发布后缀（0.0.1-beta）不得变成 NaN
   const nv = level === 'major' ? `${x + 1}.0.0` : level === 'minor' ? `${x}.${y + 1}.0` : `${x}.${y}.${z + 1}`;
   const touched = [];
-  for (const f of files(name)) { if (!/\.(json|xml|toml|php|txt|kts|csproj|py|yml)$/.test(f)) continue; const t = readFile(name, f); const esc = m.version.replace(/\./g, '\\.');
+  for (const f of files(name)) { if (!/\.(json|xml|toml|php|txt|kts|csproj|py|yml)$/.test(f)) continue; const t = readFile(name, f); const esc = String(m.version).replace(/[.+*?^${}()|[\]\\-]/g, '\\$&') + '(?![0-9]|\\.[0-9])'; // 版本号后不能紧跟数字（1.0.1 不得命中 1.0.10）
     let n = t.replace(new RegExp(`(["']?version["']?\\s*[:=]\\s*["']?)${esc}`, 'gi'), `$1${nv}`).replace(new RegExp(`(Version[">: ]+\\s*)${esc}`, 'g'), `$1${nv}`).replace(new RegExp(`AppVersion="${esc}"`, 'g'), `AppVersion="${nv}"`);
     if (f.endsWith('.py')) n = n.replace(`"version": (${m.version.split('.').join(', ')})`, `"version": (${nv.split('.').join(', ')})`);
     if (n !== t) { writeFile(name, f, n); touched.push(f); } }
