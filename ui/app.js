@@ -103,6 +103,20 @@ const drawer = open => { $('#panel').classList.toggle('open', open); $('#panel')
 $('#btn-log').onclick = () => drawer(!$('#panel').classList.contains('open'));
 $('#btn-log-close').onclick = () => drawer(false);
 if (window.winCtl) { $('#win-ctl').classList.remove('hidden'); $$('#win-ctl button').forEach(b => b.onclick = () => window.winCtl[b.dataset.win]()); }
+if (window.appUpdates) {
+  const updateButton = $('#btn-check-update');
+  updateButton.classList.remove('hidden');
+  updateButton.onclick = async () => {
+    updateButton.disabled = true;
+    try {
+      await window.appUpdates.check();
+    } catch {
+      toast('检查更新失败，请重试。', 'err');
+    } finally {
+      updateButton.disabled = false;
+    }
+  };
+}
 function uiConfirm(title, message, { okText = '确认', danger = false, icon: ic = 'question' } = {}) {
   const d = $('#dlg-confirm');
   $('#dlg-confirm-icon').className = 'codicon codicon-' + ic; d.classList.toggle('danger', danger);

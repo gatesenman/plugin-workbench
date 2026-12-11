@@ -336,7 +336,10 @@
 
         <!-- 设置 -->
         <section id="page-settings" class="page">
-          <div class="page-head"><div><h1>设置</h1><p class="muted">AI 提供方与外观。</p></div></div>
+          <div class="page-head">
+            <div><h1>设置</h1><p class="muted">AI 提供方与外观。</p></div>
+            <button type="button" id="btn-check-update" class="btn btn-secondary hidden"><i class="codicon codicon-cloud-download"></i> 检查更新</button>
+          </div>
           <div class="card wizard" id="ai-wizard">
             <h3><i class="codicon codicon-plug"></i> 连接 AI 模型 <small class="muted">三步完成：选服务商 → 填 API Key → 测试连接</small></h3>
             <ol class="wz-steps"><li>选择你有账号的 AI 服务商</li><li>到服务商官网复制 API Key 粘贴到下方</li><li>点「测试连接」，成功后「保存设置」</li></ol>

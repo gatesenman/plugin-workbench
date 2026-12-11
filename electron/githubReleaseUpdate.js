@@ -27,54 +27,72 @@ function compareVersions(a, b) {
   return 0;
 }
 
-function pickAsset(assets, platform = process.platform) {
-  const list = Array.isArray(assets) ? assets : [];
-  const names = list.map((a) => ({ a, n: String(a.name || '').toLowerCase() }));
-  const prefer = [];
-  if (platform === 'win32') {
-    prefer.push((n) => n.endsWith('.exe') && /setup|installer|nsis/.test(n));
-    prefer.push((n) => n.endsWith('.exe'));
-    prefer.push((n) => n.endsWith('.msi'));
-    prefer.push((n) => n.endsWith('.zip') && !/mac|darwin|linux|arm64|source/.test(n));
-  } else if (platform === 'darwin') {
-    prefer.push((n) => n.endsWith('.dmg'));
-    prefer.push((n) => n.endsWith('.pkg'));
-    prefer.push((n) => n.endsWith('.zip') && /mac|darwin/.test(n));
-  } else {
-    prefer.push((n) => n.endsWith('.AppImage'));
-    prefer.push((n) => n.endsWith('.deb'));
-    prefer.push((n) => n.endsWith('.rpm'));
-    prefer.push((n) => n.endsWith('.tar.gz'));
+const installerTypes = {
+  win32: [/[-_. ](?:setup|installer|nsis)\.exe$/i, /\.msi$/i],
+  darwin: [/\.dmg$/i, /\.pkg$/i],
+  linux: [/\.appimage$/i, /\.deb$/i, /\.rpm$/i],
+};
+const architectures = {
+  x64: 'x64', amd64: 'x64', x86_64: 'x64',
+  arm64: 'arm64', aarch64: 'arm64',
+  ia32: 'ia32', x86: 'ia32', i386: 'ia32', i686: 'ia32',
+  arm: 'arm', armv7l: 'arm', armv7: 'arm', armhf: 'arm',
+};
+const archInName = /(?:^|[-_. ])(x86_64|x64|amd64|arm64|aarch64|ia32|x86|i386|i686|armv7l|armv7|armhf|arm|universal)(?=$|[-_. ])/i;
+
+function pickAsset(assets, platform = process.platform, arch = process.arch) {
+  const types = installerTypes[platform];
+  if (!Array.isArray(assets) || !types) return null;
+
+  let best = null;
+  let priority = Infinity;
+  for (const asset of assets) {
+    const name = asset?.name;
+    if (typeof name !== 'string' || !/^[a-z0-9][a-z0-9._+ -]*$/i.test(name) || !asset.browser_download_url) continue;
+    const format = types.findIndex((type) => type.test(name));
+    if (format === -1) continue;
+
+    const marker = archInName.exec(name)?.[1].toLowerCase();
+    if (marker !== 'universal' && architectures[marker] !== arch) continue;
+    const score = (marker === 'universal' ? types.length : 0) + format;
+    if (score < priority) {
+      best = asset;
+      priority = score;
+    }
   }
-  for (const pred of prefer) {
-    const hit = names.find((x) => pred(x.n));
-    if (hit) return hit.a;
-  }
-  return list.find((a) => a && a.browser_download_url) || null;
+  return best;
 }
 
 async function fetchLatestRelease(owner, repo, fetchImpl = fetch) {
   const url = `https://api.github.com/repos/${owner}/${repo}/releases/latest`;
-  const res = await fetchImpl(url, {
-    headers: {
-      Accept: 'application/vnd.github+json',
-      'User-Agent': `${repo}-update-check`,
-      'X-GitHub-Api-Version': '2022-11-28',
-    },
-    signal: AbortSignal.timeout(20000),
-  });
+  let res;
+  try {
+    res = await fetchImpl(url, {
+      headers: {
+        Accept: 'application/vnd.github+json',
+        'User-Agent': `${repo}-update-check`,
+        'X-GitHub-Api-Version': '2022-11-28',
+      },
+      signal: AbortSignal.timeout(20000),
+    });
+  } catch {
+    return { ok: false, message: '无法连接 GitHub 检查更新，请稍后重试。' };
+  }
   if (res.status === 404) {
     return { ok: false, message: '尚未发布 GitHub Release' };
   }
   if (!res.ok) {
     return { ok: false, message: `检查更新失败：HTTP ${res.status}` };
   }
-  const data = await res.json();
-  return { ok: true, data };
+  try {
+    return { ok: true, data: await res.json() };
+  } catch {
+    return { ok: false, message: '无法读取 GitHub 发布信息，请稍后重试。' };
+  }
 }
 
 /**
- * @param {{ owner: string, repo: string, currentVersion: string, fetchImpl?: typeof fetch, platform?: NodeJS.Platform }} opts
+ * @param {{ owner: string, repo: string, currentVersion: string, fetchImpl?: typeof fetch, platform?: NodeJS.Platform, arch?: string }} opts
  */
 async function checkForUpdate(opts) {
   const current = String(opts.currentVersion || '').replace(/^v/i, '');
@@ -83,19 +101,25 @@ async function checkForUpdate(opts) {
     return { ok: false, current, available: false, message: result.message };
   }
   const data = result.data;
-  const latest = String(data.tag_name || data.name || '').replace(/^v/i, '');
-  if (!latest) {
-    return { ok: false, current, available: false, message: '最新 Release 缺少版本号' };
+  const tag = data?.tag_name;
+  if (typeof tag !== 'string' || !/^v?\d+(?:\.\d+){1,2}(?:[-+][\w.+-]+)?$/i.test(tag)) {
+    return { ok: false, current, available: false, message: '最新 Release 缺少有效的版本号' };
   }
+  const latest = tag.replace(/^v/i, '');
   const available = compareVersions(latest, current) > 0;
-  const asset = pickAsset(data.assets || [], opts.platform);
+  const releasesUrl = `https://github.com/${opts.owner}/${opts.repo}/releases`;
+  const assets = Array.isArray(data.assets) ? data.assets.filter((asset) =>
+    typeof asset?.browser_download_url === 'string' &&
+    asset.browser_download_url.startsWith(`${releasesUrl}/download/`)
+  ) : [];
+  const asset = available ? pickAsset(assets, opts.platform, opts.arch) : null;
   return {
     ok: true,
     current,
     latest,
     available,
     notes: data.body || '',
-    releaseUrl: data.html_url,
+    releaseUrl: `${releasesUrl}/tag/${encodeURIComponent(tag)}`,
     assetName: asset ? asset.name : null,
     downloadUrl: asset ? asset.browser_download_url : null,
     message: available
