@@ -68,6 +68,20 @@ npm install
 
 ```
 
+### Windows x64 发布验证
+
+在安装了 Node.js、Git for Windows 和 Python 3（`python` 可从 PATH 执行）的 Windows x64 环境中运行以下命令。构建和 IDE 下载需要联网。
+
+```powershell
+npm ci
+npm run setup:win
+npm run test:unit
+npm run dist:win
+npm run test:packaged
+```
+
+`dist-app` 中包含 `PluginWorkbench-<版本>-win-x64-setup.exe` 安装包和 `win-unpacked` 目录。打包版测试会启动目录中的应用，验证核心流程和内嵌代码编辑器。也可将 `PLUGIN_IDE_EXE` 设为安装后的 `PluginWorkbench.exe` 路径，再运行同一套测试。
+
 ## 技术栈
 
 - JavaScript / Electron（the repository root）

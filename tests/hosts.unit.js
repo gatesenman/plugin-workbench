@@ -41,7 +41,7 @@ HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\chr
   // 2) macOS（模拟 /Applications）
   const m = H.detect({ platform: 'darwin', env: { HOME: '/Users/u' }, io: { exists: p => ['/Applications/Blender.app', '/Applications/Blender.app/Contents/MacOS/Blender'].includes(p) || p === '/Applications', readdir: p => p === '/Applications' ? ['Blender.app'] : [], readFile: () => '<key>CFBundleShortVersionString</key>\n<string>4.4.1</string>' } });
   assert.strictEqual(m.hosts.find(h => h.key === 'blender').version, '4.4.1');
-  // 3) Linux 假安装（真实 PATH 扫描 + --version）
+  // 3) 假安装（Windows 注册表样本与 PATH，或 POSIX PATH 与 --version）
   H.resetCache(); const lx = H.scan({ fresh: true }), lg = k => lx.hosts.find(h => h.key === k);
   assert.ok(lg('vscode').installed && lg('vscode').version === '1.105.1'); assert.strictEqual(lg('blender').version, '4.5.3'); assert.ok(lg('obsidian').installed); assert.ok(lg('maya').installed);
   assert.strictEqual(H.vendorMap(lx)['visual-studio-code'].key, 'vscode');
@@ -65,8 +65,13 @@ HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\chr
   j = await waitJob(HI.installAndOpen('hf').jobId); assert.strictEqual(j.result.ok, false); assert.ok(j.result.manual.length);
   L.create({ vendorId: 'excel', name: 'hx' }); assert.strictEqual(HI.plan('hx').packaged, false); j = await waitJob(HI.installAndOpen('hx').jobId); assert.ok(/打包/.test(j.result.reason));
   // 取消
-  const slow = path.join(fake.bin, 'code'); const orig = fs.readFileSync(slow, 'utf8'); fs.writeFileSync(slow, orig.replace('exit 0\n', 'sleep 30\nexit 0\n').replace(/exit 0; fi/, 'exit 0; fi'));
-  const { jobId } = HI.installAndOpen('hv'); await new Promise(r => setTimeout(r, 400)); A.cancel(jobId); j = await waitJob(jobId); assert.strictEqual(j.status, 'cancelled'); fs.writeFileSync(slow, orig);
+  fs.writeFileSync(fake.slowCode, '');
+  const { jobId } = HI.installAndOpen('hv');
+  await new Promise(r => setTimeout(r, 400));
+  A.cancel(jobId);
+  j = await waitJob(jobId);
+  assert.strictEqual(j.status, 'cancelled');
+  fs.rmSync(fake.slowCode);
   console.log('hosts unit tests OK');
   process.exit(0);
 })().catch(e => { console.error(e); process.exit(1); });

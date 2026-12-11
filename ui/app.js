@@ -361,7 +361,6 @@ $('#btn-new').onclick = () => {
   $('#new-name').value = '';
   $('#new-desc').value = '';
   $('#dlg-new').showModal();
-  setTimeout(() => $('#new-vendor').focus(), 50);
 };
 
 $('#btn-create').onclick = async (e) => {

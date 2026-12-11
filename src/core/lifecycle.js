@@ -59,15 +59,36 @@ function readExistingMap(name) {
   return map;
 }
 
+function findPython() {
+  const commands = process.platform === 'win32'
+    ? [['py', '-3'], ['python3'], ['python']]
+    : [['python3'], ['python']];
+  return commands.find(([cmd, ...args]) =>
+    spawnSync(cmd, [...args, '-c', 'import sys; sys.exit(sys.version_info.major != 3)'],
+      { timeout: 5000, windowsHide: true }).status === 0
+  ) || null;
+}
+
 function build(name) {
   const dir = pdir(name), out = path.join(dir, 'build'), a = registry.resolve(meta(name).vendorId), L = [`[build] 适配器 ${a.name} (${a.family}) · 构建: ${a.build}`];
   fs.rmSync(out, { recursive: true, force: true }); let ok = true;
+  let python;
   for (const f of files(name)) {
     const src = path.join(dir, f), dst = path.join(out, f); fs.mkdirSync(path.dirname(dst), { recursive: true }); fs.copyFileSync(src, dst);
     let r = null;
     if (f.endsWith('.js')) r = spawnSync(process.env.PLUGIN_IDE_NODE || 'node', ['--check', src], { encoding: 'utf8', env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } });
-    else if (f.endsWith('.py')) r = spawnSync('python3', ['-c', 'import ast,sys; ast.parse(open(sys.argv[1]).read(), sys.argv[1])', src], { encoding: 'utf8' });
-    else if (f.endsWith('.json')) { try { JSON.parse(fs.readFileSync(src, 'utf8')); } catch (e) { r = { status: 1, stderr: e.message }; } }
+    else if (f.endsWith('.py')) {
+      if (python === undefined) python = findPython();
+      if (!python) {
+        L.push(`  ~ ${f} (未检测到 Python 3，已跳过语法检查)`);
+        continue;
+      }
+      const [cmd, ...args] = python;
+      r = spawnSync(cmd, [...args, '-c',
+        'import ast, pathlib, sys; ast.parse(pathlib.Path(sys.argv[1]).read_bytes(), sys.argv[1])', src],
+        { encoding: 'utf8', timeout: 10000, windowsHide: true });
+      if (r.error) r = { status: 1, stderr: r.error.message };
+    } else if (f.endsWith('.json')) { try { JSON.parse(fs.readFileSync(src, 'utf8')); } catch (e) { r = { status: 1, stderr: e.message }; } }
     if (r && r.error) { L.push(`  ~ ${f} (跳过检查: ${r.error.code})`); continue; }
     if (r && r.status !== 0) { ok = false; L.push(`  ✗ ${f}\n${(r.stderr || '').trim()}`); } else L.push(`  ✓ ${f}`);
   }
