@@ -1,5 +1,6 @@
 // 插件全生命周期：init -> AI dev -> build -> validate(AI debug) -> package -> publish -> version/deprecate
 const fs = require('fs'), path = require('path'), crypto = require('crypto'), { spawnSync } = require('child_process');
+const { pipeline } = require('node:stream/promises');
 const archiver = require('archiver');
 const registry = require('./registry'), templates = require('./templates'), llm = require('./llm'), ai = require('./ai'), toolchain = require('./toolchain');
 const META = '.pluginide.json', HIST = '.pluginide-history';
@@ -12,7 +13,7 @@ function walk(dir, base = dir) { let out = []; for (const e of fs.readdirSync(di
 function log(name, stage, ok, lines) { const m = meta(name); m.stages[stage] = { ok, at: new Date().toISOString() }; m.history.push({ stage, ok, at: new Date().toISOString() }); saveMeta(name, m); return { stage, ok, log: lines }; }
 
 function list() {
-  return fs.readdirSync(root()).filter(n => fs.existsSync(path.join(root(), n, META))).map(n => { const m = meta(n); return { name: n, ...m, updatedAt: m.history?.[m.history.length - 1]?.at || m.createdAt }; })
+  return fs.readdirSync(root()).filter(n => fs.existsSync(path.join(root(), n, META))).map(n => { const m = projectState(n); return { name: n, ...m, updatedAt: m.history?.[m.history.length - 1]?.at || m.createdAt }; })
     .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
 }
 // —— 检查点：每次 AI 写盘前自动快照，可一键撤销 ——
@@ -35,6 +36,7 @@ function restore(name, id) {
   const removed = [];
   for (const cur of walk(pdir(name))) if (!(cur in c.files)) { fs.rmSync(path.join(pdir(name), cur)); removed.push(cur); }
   for (const [p, content] of Object.entries(c.files)) writeFile(name, p, content);
+  if (removed.length) invalidateBuild(name);
   const m = meta(name); m.history.push({ stage: 'restore', ok: true, at: new Date().toISOString(), label: c.label }); saveMeta(name, m);
   return { ok: true, restored: c.label, files: Object.keys(c.files), removed };
 }
@@ -51,7 +53,54 @@ function create({ vendorId, name, description }) {
 const files = (name) => walk(pdir(name));
 const safe = (name, f) => { const p = path.resolve(pdir(name), f); if (!p.startsWith(pdir(name) + path.sep)) throw new Error('bad path'); return p; };
 const readFile = (name, f) => fs.readFileSync(safe(name, f), 'utf8');
-const writeFile = (name, f, c) => { const p = safe(name, f); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, c); return true; };
+const outputStages = ['build', 'validate', 'package', 'publish'];
+
+function invalidateBuild(name) {
+  const m = meta(name);
+  if (!outputStages.some(stage => m.stages[stage])) return;
+  for (const stage of outputStages) delete m.stages[stage];
+  saveMeta(name, m);
+}
+
+function writeFile(name, f, content) {
+  const target = safe(name, f);
+  if (typeof content === 'string' && fs.existsSync(target) && fs.readFileSync(target, 'utf8') === content) return true;
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, content);
+  invalidateBuild(name);
+  return true;
+}
+
+// The embedded editor and external editors can write files without using writeFile.
+// Compare the copied files rather than relying on timestamps or metadata from older projects.
+function buildMatchesSources(name, m) {
+  if (!m.stages.build?.ok) return false;
+  const dir = pdir(name), buildDir = path.join(dir, 'build');
+  try {
+    const source = walk(dir), output = walk(buildDir);
+    return source.length === output.length && source.every((file, i) =>
+      file === output[i] && fs.readFileSync(path.join(dir, file)).equals(fs.readFileSync(path.join(buildDir, file))));
+  } catch (e) {
+    if (e.code === 'ENOENT' || e.code === 'ENOTDIR') return false;
+    throw e;
+  }
+}
+
+function projectState(name) {
+  const m = meta(name), stages = { ...m.stages };
+  if (stages.build?.ok && !buildMatchesSources(name, m)) {
+    for (const stage of outputStages) delete stages[stage];
+  }
+  const artifactReady = !!(m.artifact && stages.build?.ok && stages.package?.ok &&
+    stages.package.at >= stages.build.at && fs.existsSync(safe(name, m.artifact.file)));
+  if (!artifactReady) {
+    if (stages.package?.ok) delete stages.package;
+    if (stages.publish?.ok) delete stages.publish;
+  } else if (stages.publish?.ok && !fs.existsSync(path.join(pdir(name), 'dist', `publish-${m.version}.json`))) {
+    delete stages.publish;
+  }
+  return { ...m, name, stages, artifactReady };
+}
 
 function readExistingMap(name) {
   const map = {};
@@ -61,6 +110,7 @@ function readExistingMap(name) {
 
 function build(name) {
   const dir = pdir(name), out = path.join(dir, 'build'), a = registry.resolve(meta(name).vendorId), L = [`[build] 适配器 ${a.name} (${a.family}) · 构建: ${a.build}`];
+  invalidateBuild(name);
   fs.rmSync(out, { recursive: true, force: true }); let ok = true;
   for (const f of files(name)) {
     const src = path.join(dir, f), dst = path.join(out, f); fs.mkdirSync(path.dirname(dst), { recursive: true }); fs.copyFileSync(src, dst);
@@ -94,7 +144,7 @@ function checkManifest(name, a) {
 async function validate(name, settings) {
   const m = meta(name), a = registry.resolve(m.vendorId), L = [`[validate] 清单 ${a.manifest} 校验`];
   const mc = checkManifest(name, a); L.push(...mc.L);
-  let ok = mc.ok; if (!m.stages.build?.ok) { ok = false; L.push('  ✗ 尚未成功构建'); }
+  let ok = mc.ok; if (!buildMatchesSources(name, m)) { ok = false; L.push('  ✗ 请先构建当前源文件'); }
   // Best-effort official validate (vsce / web-ext / office-addin-manifest / blender)
   try {
     const off = toolchain.runOfficial(a.family, 'validate', pdir(name), { name });
@@ -108,6 +158,10 @@ async function validate(name, settings) {
   } catch (e) { L.push('  ⚠ 官方工具链异常（已忽略）: ' + e.message); }
   const ctx = L.join('\n') + '\n' + (m.lastBuild?.log || []).join('\n') + '\n' + files(name).filter(f => /\.(js|py|ts)$/.test(f)).map(f => `--- ${f}\n${readFile(name, f).slice(0, 4000)}`).join('\n');
   const dbg = await aiDebug(name, ctx, settings);
+  const current = meta(name);
+  if (ok && (current.stages.build?.at !== m.stages.build.at || !buildMatchesSources(name, current))) {
+    return { stage: 'validate', ok: false, log: [...L, '[validate] 校验期间构建或源文件已变更，请重新执行。'] };
+  }
   L.push('[AI 调试/审查]', dbg.reply);
   L.push(ok ? '[validate] 通过' : '[validate] 未通过');
   const result = { ...log(name, 'validate', ok, L), ai: dbg.reply, tips: dbg.tips, fixes: dbg.fixes };
@@ -258,10 +312,19 @@ async function aiChat(body, settings) {
   return { reply, actions: ai.extractActions(reply) };
 }
 
-function zip(outFile, entries) { return new Promise((res, rej) => { const o = fs.createWriteStream(outFile), z = archiver('zip', { zlib: { level: 9 } }); o.on('close', res); z.on('error', rej); z.pipe(o); for (const [n, v] of entries) v.file ? z.file(v.file, { name: n }) : z.append(v.data, { name: n }); z.finalize(); }); }
+async function zip(outFile, entries) {
+  const archive = archiver('zip', { zlib: { level: 9 } });
+  archive.on('warning', error => archive.destroy(error));
+  const output = pipeline(archive, fs.createWriteStream(outFile));
+  for (const [name, entry] of entries) {
+    if (entry.file) archive.file(entry.file, { name });
+    else archive.append(entry.data, { name });
+  }
+  await Promise.all([output, archive.finalize()]);
+}
 async function pack(name) {
   const dir = pdir(name), m = meta(name), a = registry.resolve(m.vendorId), b = path.join(dir, 'build');
-  if (!m.stages.build?.ok || !fs.existsSync(b)) return log(name, 'package', false, ['[package] 请先成功构建']);
+  if (!buildMatchesSources(name, m)) return log(name, 'package', false, ['[package] 请先构建当前源文件']);
   const dist = path.join(dir, 'dist'); fs.mkdirSync(dist, { recursive: true });
   const bf = walk(b); let ext = 'zip', entries;
   if (a.family === 'vscode-ext') { ext = 'vsix'; const pj = JSON.parse(fs.readFileSync(path.join(b, 'package.json'), 'utf8'));
@@ -271,7 +334,19 @@ async function pack(name) {
   else if (a.family === 'blender') entries = bf.map(f => [name.replace(/-/g, '_') + '/' + f, { file: path.join(b, f) }]);
   else entries = bf.map(f => [f, { file: path.join(b, f) }]);
   if (a.family === 'adobe-uxp') ext = 'ccx'; if (a.family === 'adobe-cep') ext = 'zxp';
-  const out = path.join(dist, `${name}-${m.version}.${ext}`); await zip(out, entries);
+  const out = path.join(dist, `${name}-${m.version}.${ext}`);
+  const scratch = fs.mkdtempSync(path.join(dist, '.pack-'));
+  try {
+    const pending = path.join(scratch, path.basename(out));
+    await zip(pending, entries);
+    const current = meta(name);
+    if (current.stages.build?.at !== m.stages.build.at || !buildMatchesSources(name, current)) {
+      return { stage: 'package', ok: false, log: ['[package] 打包期间构建或源文件已变更，请重新执行。'] };
+    }
+    fs.renameSync(pending, out);
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
   const sha = crypto.createHash('sha256').update(fs.readFileSync(out)).digest('hex'); const size = fs.statSync(out).size;
   const extraLog = [];
   try {
@@ -280,12 +355,14 @@ async function pack(name) {
     else if (off.skipped) extraLog.push('  ℹ 未检测到官方工具，已跳过');
   } catch (e) { extraLog.push('  ⚠ 官方打包工具异常: ' + e.message); }
   const r = log(name, 'package', true, [`[package] 格式 ${a.packageFormat}`, `  → dist/${path.basename(out)} (${size} bytes)`, `  sha256 ${sha}`, ...(ext === 'zxp' ? ['  ⚠ 未用 ZXPSignCmd 签名 (需证书)'] : []), ...extraLog]);
-  const mm = meta(name); mm.artifact = { file: path.relative(dir, out), sha256: sha, size }; saveMeta(name, mm); return { ...r, artifact: mm.artifact };
+  const mm = meta(name); mm.artifact = { file: path.relative(dir, out), sha256: sha, size };
+  delete mm.stages.publish;
+  saveMeta(name, mm); return { ...r, artifact: mm.artifact };
 }
 const PUBLISH_CMDS = { 'vscode-ext': f => `vsce publish --packagePath ${f}  (或 ovsx publish ${f})`, 'browser-ext': f => `chrome-webstore-upload / web-ext sign / Edge Partner Center API 上传 ${f}`, 'blender': f => `blender --command extension validate ${f} && 上传至 extensions.blender.org`, 'office-addin': f => `通过 Partner Center 提交 AppSource，或在 M365 管理中心集中部署 manifest.xml`, 'jetbrains': f => `gradle publishPlugin (需 PUBLISH_TOKEN)` };
 function publish(name, { dryRun = true, credentials } = {}) {
-  const dir = pdir(name), m = meta(name), a = registry.resolve(m.vendorId);
-  if (!m.stages.package?.ok || !m.artifact) return log(name, 'publish', false, ['[publish] 请先打包']);
+  const dir = pdir(name), m = projectState(name), a = registry.resolve(m.vendorId);
+  if (!m.artifactReady) return log(name, 'publish', false, ['[publish] 请先为当前版本生成安装包']);
   if (!dryRun && !credentials) return log(name, 'publish', false, ['[publish] 真实发布需要商店凭据；当前未配置，已拒绝。可使用 dry-run 生成发布清单。']);
   const manifest = { plugin: name, version: m.version, vendor: a.name, family: a.family, target: a.publishTarget, artifact: m.artifact, command: (PUBLISH_CMDS[a.family] || (f => `上传 ${f} 至 ${a.publishTarget}`))(m.artifact.file), docs: a.docs, dryRun: true, generatedAt: new Date().toISOString() };
   const f = path.join(dir, 'dist', `publish-${m.version}.json`); fs.writeFileSync(f, JSON.stringify(manifest, null, 2));
@@ -310,7 +387,7 @@ async function aiExtendVendor(description, settings) {
   return registry.addCustom(await require('./agent').proposeAdapter(description, settings));
 }
 module.exports = {
-  root, list, create, files, readFile, writeFile, build, validate, pack, publish, bump, deprecate,
+  root, list, create, files, readFile, writeFile, build, validate, pack, publish, bump, deprecate, projectState, invalidateBuild,
   aiDev, aiDebug, aiApplyFix, applyFiles, aiChat, aiExtendVendor, meta, saveMeta, pdir, readExistingMap, snapshot, checkpoints, restore,
   toolchainDetect: () => toolchain.detect()
 };

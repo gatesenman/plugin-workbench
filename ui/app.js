@@ -6,6 +6,7 @@ const api = async (u, o = {}) => {
   return j;
 };
 const icon = (name, extra = '') => `<i class="codicon codicon-${name}${extra ? ' ' + extra : ''}" aria-hidden="true"></i>`;
+const escapeHtml = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const S = { proj: null, file: null, info: null, vendors: [], chat: [], pendingFiles: null, lastFixes: [], meta: null, running: null };
 const log = t => {
   const el = $('#log'); const ts = new Date().toLocaleTimeString('zh-CN', { hour12: false });
@@ -18,8 +19,24 @@ const STAGES = [
   ['build', '构建', 'tools'],
   ['validate', 'AI 校验', 'beaker'],
   ['package', '打包', 'package'],
-  ['publish', '发布', 'cloud-upload'],
+  ['publish', '发布清单', 'cloud-upload'],
 ];
+const DELIVERY_STAGES = ['build', 'validate', 'package', 'publish'];
+const stageLabel = stage => STAGES.find(([key]) => key === stage)?.[1] || stage;
+
+function projectProgress(p) {
+  const stages = p.stages || {};
+  const next = DELIVERY_STAGES.find(stage => !stages[stage]?.ok);
+  const failed = next && stages[next]?.ok === false;
+  if (p.status === 'deprecated') return { group: 'deprecated', label: '已弃用', style: 'tag-warn' };
+  if (failed) return { next, group: 'failed', label: stageLabel(next) + '失败', style: 'tag-warn' };
+  if (next === 'build' && p.artifact) return { next, group: 'progress', label: '需要重新构建' };
+  if (next === 'build') return { next, group: 'progress', label: '待构建' };
+  if (next === 'validate') return { next, group: p.artifactReady ? 'ready' : 'progress', label: '待校验' };
+  if (next === 'package') return { next, group: 'progress', label: '待打包' };
+  if (next === 'publish') return { next, group: 'ready', label: '安装包就绪', style: 'tag-ok' };
+  return { group: 'ready', label: '发布清单已生成', style: 'tag-ok' };
+}
 
 // —— 路由：页面 + 项目子页 ——
 const PAGE_TITLE = { home: '首页', projects: '我的项目', project: '项目详情', vendors: '厂商库', publish: '发布中心', settings: '设置' };
@@ -32,7 +49,8 @@ function nav(v) {
   $('#page-sub').textContent = v === 'project' && S.proj ? '/ ' + S.proj : '';
   document.body.dataset.chat = S.chatPref || (v === 'project' ? 'open' : 'closed');
   $('#btn-chat-toggle').classList.toggle('on', document.body.dataset.chat === 'open');
-  if (v === 'publish') renderPublish();
+  if (v === 'publish') renderPublish().catch(e => log('[error] ' + e.message));
+  if (v === 'projects') loadProjects().catch(e => log('[error] ' + e.message));
   $('#content').scrollTop = 0;
 }
 $$('#nav .nav-item').forEach(b => b.onclick = () => nav(b.dataset.view));
@@ -85,7 +103,12 @@ const tab = t => {
   if (!document.body.dataset.page || document.body.dataset.page !== 'project') nav('project');
   ptab(t);
 };
-$$('#tabs button').forEach(b => b.onclick = () => ptab(b.dataset.tab));
+$$('#tabs button').forEach(b => b.onclick = () => {
+  const name = S.proj;
+  const leavingCode = name && $('#tab-code').classList.contains('on') && b.dataset.tab !== 'code';
+  ptab(b.dataset.tab);
+  if (leavingCode) openProject(name, { stay: true }).catch(e => log('[error] ' + e.message));
+});
 const setChat = st => { S.chatPref = st; document.body.dataset.chat = st; $('#btn-chat-toggle').classList.toggle('on', st === 'open'); };
 $('#btn-chat-toggle').onclick = () => setChat(document.body.dataset.chat === 'open' ? 'closed' : 'open');
 $('#btn-chat-close').onclick = () => setChat('closed');
@@ -131,7 +154,6 @@ function setStageStatus(state, label) {
 }
 
 function syncEmpty() {
-  $('#proj-empty')?.classList.toggle('hidden', $('#proj-list').children.length > 0);
   $('#file-empty')?.classList.toggle('hidden', $('#file-list').children.length > 0);
 }
 
@@ -208,19 +230,44 @@ async function loadProjects() {
   const ps = await api('/projects');
   S.projects = ps;
   $('#proj-count').textContent = ps.length || '';
-  $('#proj-list').innerHTML = ps.map(p => {
-    const st = p.stages || {};
-    return `<li data-n="${p.name}" class="${S.proj === p.name ? 'sel' : ''}"><div class="pc-head"><span class="pc-icon">${icon(p.status === 'deprecated' ? 'circle-slash' : p.origin === 'ai-first' ? 'sparkle' : 'plug')}</span><span class="li-body"><span class="li-title">${p.name}</span><small>${p.vendorName} · ${p.family}</small></span></div>
-      <div class="pc-foot"><span class="pc-bar">${['init', 'build', 'validate', 'package', 'publish'].map(k => `<i class="${st[k] ? (st[k].ok ? 'ok' : 'fail') : ''}" title="${k}"></i>`).join('')}</span><span>v${p.version}${p.status === 'deprecated' ? ' · 已弃用' : ''}</span></div></li>`;
-  }).join('');
-  $$('#proj-list li').forEach(li => li.onclick = () => openProject(li.dataset.n));
-  syncEmpty();
+  renderProjectList();
   renderRecent(ps);
 }
+
+function renderProjectList() {
+  const projects = S.projects || [], query = $('#proj-search').value.trim().toLowerCase(), filter = $('#proj-filter').value;
+  const visible = projects.filter(p =>
+    (!filter || (filter === 'ready' ? p.artifactReady && p.status !== 'deprecated' : projectProgress(p).group === filter)) &&
+    [p.name, p.vendorName, p.family].some(value => String(value || '').toLowerCase().includes(query)));
+  $('#proj-filters').classList.toggle('hidden', !projects.length);
+  $('#proj-empty').classList.toggle('hidden', !!projects.length);
+  $('#proj-no-results').classList.toggle('hidden', !projects.length || !!visible.length);
+  $('#proj-results').textContent = `${visible.length} / ${projects.length} 个项目`;
+  $('#proj-list').innerHTML = visible.map(p => {
+    const { label, style } = projectProgress(p);
+    return `<li data-n="${escapeHtml(p.name)}" role="button" tabindex="0" class="${S.proj === p.name ? 'sel' : ''}"><div class="pc-head"><span class="pc-icon">${icon(p.status === 'deprecated' ? 'circle-slash' : p.origin === 'ai-first' ? 'sparkle' : 'plug')}</span><span class="li-body"><span class="li-title">${escapeHtml(p.name)}</span><small>${escapeHtml(p.vendorName)} · ${escapeHtml(p.family)}</small></span></div>
+      <div class="pc-foot"><span class="badge ${style || ''}">${label}</span><span>v${escapeHtml(p.version)}</span></div></li>`;
+  }).join('');
+  $$('#proj-list li').forEach(li => {
+    li.onclick = () => openProject(li.dataset.n).catch(e => log('[error] ' + e.message));
+    li.onkeydown = e => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      e.preventDefault();
+      li.click();
+    };
+  });
+}
+$('#proj-search').oninput = $('#proj-filter').onchange = renderProjectList;
+$('#proj-reset').onclick = () => {
+  $('#proj-search').value = $('#proj-filter').value = '';
+  renderProjectList();
+  $('#proj-search').focus();
+};
 
 async function openProject(n, opts = {}) {
   S.proj = n;
   const p = await api('/projects/' + n);
+  if (S.proj !== n) return;
   S.meta = p;
   $('#t-proj').textContent = n; $('#nav-cur-proj').classList.remove('hidden');
   $('#pd-title').textContent = n; $('#chat-ctx').textContent = `上下文：${n} · ${p.vendorName}`;
@@ -235,13 +282,17 @@ async function openProject(n, opts = {}) {
   const fmt = iso => iso ? new Date(iso).toLocaleString('zh-CN', { hour12: false }) : '—';
   $('#proj-meta').innerHTML = [['宿主', p.vendorName], ['版本', 'v' + p.version], ['状态', p.status === 'deprecated' ? '已弃用' : '活跃'], ['来源', p.origin === 'ai-first' ? 'AI 创建' : '模板创建'], ['文件', p.files.length + ' 个'], ['创建于', fmt(p.createdAt)], ['目录', `<code class="small">${p.dir}</code>`]]
     .map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('') + (p.spec ? `<dt>概述</dt><dd>${p.spec.summary}</dd>` : '');
-  $('#pd-artifacts').innerHTML = p.artifact ? `<div class="artifact">${icon('file-zip')}<div><b>${p.artifact.file}</b><div class="muted small">${(p.artifact.size / 1024).toFixed(1)} KB · sha256 ${p.artifact.sha256.slice(0, 16)}…</div></div></div>` : '尚未打包。点击右上角「打包」生成产物。';
+  $('#pd-hostinstall').classList.add('hidden');
+  $('#pd-install').classList.add('hidden');
+  $('#pd-artifacts').innerHTML = p.artifactReady ? `<div class="artifact">${icon('file-zip')}<div><b>${escapeHtml(p.artifact.file)}</b><div class="muted small">${(p.artifact.size / 1024).toFixed(1)} KB · SHA-256 ${escapeHtml(p.artifact.sha256.slice(0, 16))}…</div></div></div>` : p.artifact
+    ? '上一次的安装包已不适用于当前项目，请重新打包。'
+    : '尚未生成安装包。';
   $('#pd-releases').innerHTML = (p.releases || []).slice().reverse().map(r => `<li>${icon('cloud-upload')}<span class="li-body"><span class="li-title">v${r.version}</span><small>${fmt(r.at)} · ${r.dryRun ? 'dry-run' : '已发布'}</small></span><span class="badge tag-brand">${r.dryRun ? 'dry-run' : 'live'}</span></li>`).join('') || '<li class="muted">暂无发布记录</li>';
   if ($('#pipe-hint')) $('#pipe-hint').textContent = p.status === 'deprecated' ? '已弃用' : `${p.files.length} 个文件`;
   if (!opts.stay) { nav('project'); if (S.lastOpened !== n) ptab('overview'); }
   S.lastOpened = n;
   renderPipe(p);
-  loadProjects();
+  loadProjects().catch(e => log('[error] ' + e.message));
   syncEmpty();
   S.ideFolder = p.dir;
   if ($('#tab-code').classList.contains('on')) loadIde();
@@ -250,14 +301,39 @@ async function openProject(n, opts = {}) {
 }
 
 function renderPipe(p) {
-  const running = S.running;
+  const running = S.running?.name === S.proj ? S.running.stage : null;
   $('#pipeline-bar').innerHTML = STAGES.map(([k, l, ic]) => {
     const st = p.stages && p.stages[k];
     let cls = '', glyph = ic;
     if (running === k) { cls = 'run'; glyph = 'loading'; }
     else if (st) { cls = st.ok ? 'ok' : 'fail'; glyph = st.ok ? 'pass' : 'error'; }
     return `<div class="stage ${cls}" data-stage="${k}">${icon(glyph)}${l}<small>${k}</small></div>`;
-  }).join('') + `<div class="stage ver">${icon('tag')}v${p.version}<small>${p.status}</small></div>`;
+  }).join('') + `<div class="stage ver">${icon('tag')}v${escapeHtml(p.version)}</div>`;
+  renderStageActions(p);
+}
+
+function renderStageActions(p) {
+  if (!p) return;
+  const { next } = projectProgress(p);
+  const unavailable = { package: !p.stages?.build?.ok && '请先构建当前源文件', publish: !p.artifactReady && '请先生成安装包' };
+  $$('button[data-stage]').forEach(b => {
+    const stage = b.dataset.stage;
+    b.disabled = !!(S.running || S.delivery || unavailable[stage]);
+    b.classList.toggle('running', S.running?.name === S.proj && S.running.stage === stage);
+    if (!b.closest('#pipe-buttons')) return;
+    b.classList.toggle('btn-primary', stage === next);
+    b.classList.toggle('btn-secondary', stage !== next);
+    b.title = unavailable[stage] || '';
+  });
+  const hints = {
+    build: '下一步 · 构建当前源文件。构建失败后可在概览查看 AI 调试建议。',
+    validate: '下一步 · 校验插件清单并查看 AI 建议。',
+    package: '下一步 · 生成可在宿主中试用的安装包。',
+    publish: '下一步 · 生成本地发布演练清单。安装包已经可用。',
+  };
+  const running = S.running?.name === S.proj ? S.running.stage : null;
+  $('#project-next').textContent = running ? `正在执行${stageLabel(running)}…`
+    : p.status === 'deprecated' ? '此项目已标记为弃用。' : hints[next] || '安装包与本地发布清单已就绪。';
 }
 
 async function openFile(f) {
@@ -270,8 +346,12 @@ async function openFile(f) {
 
 $('#btn-save').onclick = async () => {
   if (!S.proj || !S.file) return log('[error] 请先打开文件');
-  await api(`/projects/${S.proj}/file`, { method: 'PUT', body: { path: S.file, content: $('#quick-editor').value } });
-  log(`[save] ${S.file}`);
+  const name = S.proj, file = S.file;
+  try {
+    await api(`/projects/${name}/file`, { method: 'PUT', body: { path: file, content: $('#quick-editor').value } });
+    log(`[save] ${file}`);
+    if (S.proj === name) await openProject(name, { stay: true });
+  } catch (e) { log('[error] ' + e.message); }
 };
 
 function showDiff(files, summary) {
@@ -377,42 +457,83 @@ $('#btn-create').onclick = async (e) => {
   } catch (err) { log('[error] ' + err.message); }
 };
 
-$$('button[data-stage]').forEach(b => b.onclick = () => runStage(b.dataset.stage));
+$$('button[data-stage]').forEach(b => b.onclick = () => { if (!S.delivery) runStage(b.dataset.stage); });
 
-async function runStage(st) {
-  if (!S.proj) return log('[error] 请先选择项目');
-  S.running = st;
+async function runStage(st, name = S.proj) {
+  if (!name) return log('[error] 请先选择项目');
+  if (S.running) return;
+  S.running = { stage: st, name };
   setStageStatus('running', st);
-  $$('.btn-stage').forEach(b => {
-    b.classList.toggle('running', b.dataset.stage === st);
-    b.disabled = true;
-  });
   if (S.meta) renderPipe(S.meta);
   const body = st === 'version' ? { level: $('#bump-level').value }
     : st === 'publish' ? { dryRun: true }
     : st === 'deprecate' ? { reason: '由新版本替代' }
     : {};
+  let r;
   try {
-    const r = await api(`/projects/${S.proj}/${st}`, { method: 'POST', body });
+    r = await api(`/projects/${name}/${st}`, { method: 'POST', body });
     (r.log || []).forEach(l => log(l));
-    setStageStatus(r.ok ? 'ok' : 'fail', st);
-    if (st === 'validate' || st === 'build') {
+    if (S.proj === name && (st === 'validate' || st === 'build')) {
       if (r.fixes || r.tips || r.ai) renderDebug({ reply: r.ai || r.log?.join('\n'), tips: r.tips, fixes: r.fixes });
-      if (!r.ok) ptab('overview');
+      if (!r.ok && document.body.dataset.page === 'project') ptab('overview');
       if (!r.ok && st === 'build') {
-        try { const d = await api(`/projects/${S.proj}/ai-debug`, { method: 'POST', body: {} }); renderDebug(d); } catch {}
+        try { const d = await api(`/projects/${name}/ai-debug`, { method: 'POST', body: {} }); if (S.proj === name) renderDebug(d); } catch {}
       }
     }
-    S.running = null;
-    await openProject(S.proj, { stay: true });
-    return r;
   } catch (e) {
     log('[error] ' + e.message);
-    setStageStatus('fail', st);
+  }
+  try {
+    if (S.proj === name) await openProject(name, { stay: true });
+    else await loadProjects();
+  } catch (e) {
+    log('[error] 无法刷新项目状态。' + e.message);
+  } finally {
     S.running = null;
     if (S.meta) renderPipe(S.meta);
+    setStageStatus(r?.ok ? 'ok' : 'fail', st);
+  }
+  return r;
+}
+
+async function prepareRelease(name, report) {
+  if (S.running || S.delivery) {
+    report('已有项目任务正在运行，请稍后重试。');
+    return false;
+  }
+  S.delivery = name;
+  renderStageActions(S.meta);
+  $$('#publish-table .pub-ship').forEach(b => { b.disabled = true; });
+  try {
+    report(`${name} · 正在检查交付状态…`);
+    const p = await api('/projects/' + name);
+    if (p.status === 'deprecated') {
+      report(`${name} 已弃用。请打开项目查看历史记录。`);
+      return false;
+    }
+    for (const stage of DELIVERY_STAGES) {
+      if (p.stages?.[stage]?.ok) continue;
+      report(`${name} · 正在执行${stageLabel(stage)}…`);
+      const result = await runStage(stage, name);
+      if (!result?.ok) {
+        report(`${name} · ${stageLabel(stage)}失败。请在日志查看详情，处理后可继续交付。`);
+        return false;
+      }
+    }
+    const done = await api('/projects/' + name);
+    if (!done.artifactReady || !done.stages?.publish?.ok) {
+      report(`${name} · 项目状态已变更，请重新准备交付。`);
+      return false;
+    }
+    report(`${name} · 安装包与本地发布演练清单已就绪。`);
+    return true;
+  } catch (e) {
+    report(`${name} · 准备交付失败。 ${e.message}`);
+    return false;
   } finally {
-    $$('.btn-stage').forEach(b => { b.disabled = false; b.classList.remove('running'); });
+    S.delivery = null;
+    renderStageActions(S.meta);
+    $$('#publish-table .pub-ship').forEach(b => { b.disabled = false; });
   }
 }
 
@@ -494,6 +615,7 @@ async function runChatAction(a) {
   } else if (a.type === 'run_build' || a.type === 'run_validate' || a.type === 'run_package') {
     const st = a.type.replace('run_', '');
     if (!await uiConfirm('执行生命周期阶段', `AI 建议执行「${{ build: '构建', validate: 'AI 校验', package: '打包' }[st] || st}」。`, { okText: '执行', icon: 'play' })) return;
+    if (S.delivery) return toast('已有交付任务正在运行，请稍后重试。', 'err');
     await runStage(st);
   }
 }
@@ -548,24 +670,25 @@ $('#btn-save-settings').onclick = async () => {
 
 async function renderPublish() {
   const ps = await api('/projects');
-  const arts = ps.filter(p => p.artifact).length, rel = ps.reduce((n, p) => n + (p.releases || []).length, 0);
-  $('#publish-stats').innerHTML = [['项目', ps.length, 'folder-library'], ['已打包', arts, 'package'], ['发布记录', rel, 'cloud-upload'], ['已弃用', ps.filter(p => p.status === 'deprecated').length, 'circle-slash']]
+  const arts = ps.filter(p => p.artifactReady).length, rel = ps.reduce((n, p) => n + (p.releases || []).length, 0);
+  $('#publish-stats').innerHTML = [['项目', ps.length], ['安装包就绪', arts], ['历史发布记录', rel], ['已弃用', ps.filter(p => p.status === 'deprecated').length]]
     .map(([k, v]) => `<div class="stat"><b>${v}</b><span>${k}</span></div>`).join('');
   $('#publish-empty').classList.toggle('hidden', ps.length > 0);
   $('#publish-table tbody').innerHTML = ps.map(p => {
-    const last = (p.releases || []).slice(-1)[0], ok = p.stages?.package?.ok;
-    return `<tr data-n="${p.name}"><td><b>${p.name}</b></td><td>${p.vendorName}</td><td>v${p.version}</td>
-      <td>${p.status === 'deprecated' ? '<span class="badge tag-warn">已弃用</span>' : ok ? '<span class="badge tag-ok">可发布</span>' : '<span class="badge">待打包</span>'}</td>
-      <td>${p.artifact ? `<code class="small">${p.artifact.file.replace('dist/', '')}</code>` : '<span class="muted">—</span>'}</td>
-      <td>${last ? `<span class="muted small">v${last.version} · dry-run</span>` : '<span class="muted">—</span>'}</td>
-      <td style="text-align:right"><button type="button" class="btn btn-sm btn-secondary pub-open">${icon('arrow-right')} 打开</button> <button type="button" class="btn btn-sm btn-primary pub-ship">${icon('rocket')} 打包发布</button></td></tr>`;
+    const last = (p.releases || []).at(-1), { next, label, style } = projectProgress(p);
+    return `<tr data-n="${escapeHtml(p.name)}"><td><b>${escapeHtml(p.name)}</b></td><td>${escapeHtml(p.vendorName)}</td><td>v${escapeHtml(p.version)}</td>
+      <td><span class="badge ${style || ''}">${label}</span></td>
+      <td>${p.artifactReady ? `<code class="small">${escapeHtml(p.artifact.file.replace(/^dist[\\/]/, ''))}</code>` : '<span class="muted">—</span>'}</td>
+      <td>${p.stages?.publish?.ok ? '当前清单已就绪' : last ? `<span class="muted small">历史 v${escapeHtml(last.version)}</span>` : '<span class="muted">—</span>'}</td>
+      <td class="publish-actions"><button type="button" class="btn btn-sm btn-secondary pub-open">${icon('arrow-right')} 打开</button> ${next ? `<button type="button" class="btn btn-sm btn-primary pub-ship" ${S.delivery ? 'disabled' : ''}>${icon('package')} ${next === 'publish' ? '生成清单' : '准备交付'}</button>` : ''}</td></tr>`;
   }).join('');
-  $$('#publish-table .pub-open').forEach(b => b.onclick = () => openProject(b.closest('tr').dataset.n));
+  $$('#publish-table .pub-open').forEach(b => b.onclick = () => openProject(b.closest('tr').dataset.n).catch(e => log('[error] ' + e.message)));
   $$('#publish-table .pub-ship').forEach(b => b.onclick = async () => {
-    const n = b.closest('tr').dataset.n; b.disabled = true;
-    await openProject(n, { stay: true });
-    for (const st of ['build', 'package', 'publish']) { const r = await runStage(st); if (!r?.ok) break; }
-    renderPublish(); toast(`${n} 已生成 dry-run 发布清单`, 'ok'); b.disabled = false;
+    const n = b.closest('tr').dataset.n;
+    const status = $('#publish-feedback');
+    const ok = await prepareRelease(n, text => { status.textContent = text; });
+    toast(status.textContent, ok ? 'ok' : 'err');
+    await renderPublish().catch(e => log('[error] ' + e.message));
   });
 }
 
@@ -579,7 +702,7 @@ function renderProjectChecklist(p) {
     ['已创建项目脚手架', true],
     ['构建通过', !!st.build?.ok],
     ['清单校验通过', !!st.validate?.ok],
-    ['已打包产物', !!st.package?.ok || !!p.artifact],
+    ['已打包产物', p.artifactReady],
     ['生成发布清单（dry-run）', !!st.publish?.ok],
     ['在「代码」页打开编辑器看一眼', localStorage.getItem(key + '.code') === '1'],
   ];
