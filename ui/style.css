@@ -221,6 +221,8 @@ body[data-chat=closed] .chat-panel { display: none; }
 .hostinstall { border-color: var(--accent); background: var(--accent-soft); }
 .hostinstall .hi-target { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 0 0 var(--sp-2); }
 .hostinstall .hi-target small { word-break: break-all; }
+.hi-installed { list-style: none; padding: 0; display: grid; gap: var(--sp-2); }
+.hi-installed li { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); border: 1px solid var(--border); border-radius: var(--r-md); }
 .hostinstall .hi-steps { margin-top: var(--sp-3); }
 .hostinstall .hi-steps:empty { display: none; }
 .hostinstall .hi-manual { margin-top: var(--sp-2); } .hostinstall .hi-manual summary { cursor: pointer; color: var(--fg-muted); font-size: var(--fs-sm); }

@@ -34,57 +34,121 @@
   $('#env-only').onchange = render;
 
   // —— 一键安装并打开测试 ——
-  const jobs = {};
-  const installRequests = new Map();
-  async function renderHostInstall(name, sel) {
+  const operations = new Map();
+  const panels = new Map();
+  const isProjectCurrent = (name, sel) => (sel === '#pd-hostinstall' ? S.proj : H.project) === name;
+  function updatePanels(name) {
+    for (const [sel, panel] of panels) {
+      if (panel.name === name && isProjectCurrent(name, sel)) panel.update?.(operations.get(name));
+    }
+  }
+  async function renderHostInstall(name, sel, feedback = {}) {
     const box = $(sel); if (!box || !name) return;
-    const request = {};
-    installRequests.set(sel, request);
-    const isCurrent = () => installRequests.get(sel) === request && (sel === '#pd-hostinstall' ? S.proj === name : H.project === name);
+    const panel = { name };
+    panels.set(sel, panel);
+    const isCurrent = () => panels.get(sel) === panel && isProjectCurrent(name, sel);
     let p; try { p = await api(`/projects/${name}/host-install`); } catch { if (isCurrent()) box.classList.add('hidden'); return; }
     if (!isCurrent()) return;
-    if (!p.packaged) { box.classList.add('hidden'); return; }
     const inst = Object.entries(p.installed || {});
+    if (!p.packaged && !inst.length && !feedback.message && !operations.has(name)) { box.classList.add('hidden'); return; }
     const cands = p.candidates.filter(h => h.installed);
-    box.innerHTML = `<h4>${icon('play-circle')} 安装并打开测试</h4>
-      ${p.host ? `<p class="hi-target">${icon('pass-filled')} 本机已安装 <b>${esc(p.host.name)}</b> ${esc(p.host.version)} <small class="muted">${esc(p.host.path)}</small></p>` : `<p class="hi-target muted">${icon('warning')} ${esc(p.reason)}</p>`}
+    box.innerHTML = `<h4>${icon('play-circle')} ${p.packaged ? '安装并打开测试' : '测试安装'}</h4>
+      ${p.auto ? `<p class="hi-target">${icon('pass-filled')} 本机已安装 <b>${esc(p.host.name)}</b> ${esc(p.host.version)} <small class="muted">${esc(p.host.path)}</small></p>` : `<p class="hi-target muted">${icon('info')} ${esc(p.reason)}</p>`}
       <div class="install-actions">
-        ${cands.length > 1 ? `<select class="select hi-host">${cands.map(h => `<option value="${h.key}" ${h.key === p.host?.key ? 'selected' : ''}>${esc(h.name)} ${esc(h.version)}</option>`).join('')}</select>` : ''}
+        ${p.auto && cands.length > 1 ? `<select class="select hi-host" aria-label="测试宿主">${cands.map(h => `<option value="${esc(h.key)}" ${h.key === p.host?.key ? 'selected' : ''}>${esc(h.name)} ${esc(h.version)}</option>`).join('')}</select>` : ''}
         <button type="button" class="btn btn-primary btn-sm hi-go" ${p.auto ? '' : 'disabled'}>${icon('rocket')} 一键安装并打开</button>
         <button type="button" class="btn btn-ghost btn-sm hi-cancel hidden">${icon('debug-stop')} 取消</button>
-        ${inst.map(([k, r]) => `<button type="button" class="btn btn-ghost btn-sm hi-un" data-k="${k}" title="安装于 ${esc(new Date(r.at).toLocaleString())}">${icon('trash')} 从 ${esc(r.host)} 卸载/清理</button>`).join('')}
       </div>
+      ${inst.length ? `<ul class="hi-installed">${inst.map(([k, r]) => `<li><span><b>${esc(r.host)}</b>${r.version ? ` · v${esc(r.version)}` : ''}</span>
+        <button type="button" class="btn btn-secondary btn-sm hi-un" data-k="${esc(k)}" aria-label="从 ${esc(r.host)} 卸载或清理">${icon('trash')} 卸载 / 清理</button></li>`).join('')}</ul>` : ''}
       <ol class="agent-steps hi-steps"></ol>
-      <div class="hi-result"></div>
-      ${!p.auto ? `<details class="hi-manual" open><summary>手动安装步骤</summary><ol class="install-steps">${p.manual.map(s => `<li>${esc(s)}</li>`).join('')}</ol></details>` : `<details class="hi-manual"><summary>不想自动安装？查看手动步骤</summary><ol class="install-steps">${p.manual.map(s => `<li>${esc(s)}</li>`).join('')}</ol></details>`}`;
+      <div class="hi-result" role="status"></div>
+      ${p.packaged ? `<details class="hi-manual" ${p.auto ? '' : 'open'}><summary>手动安装步骤</summary><ol class="install-steps">${p.manual.map(s => `<li>${esc(s)}</li>`).join('')}</ol></details>` : ''}`;
     box.classList.remove('hidden');
     const steps = box.querySelector('.hi-steps'), res = box.querySelector('.hi-result'), go = box.querySelector('.hi-go'), cancel = box.querySelector('.hi-cancel');
-    const draw = j => {
-      steps.innerHTML = (j.steps || []).map(s => `<li class="st-${s.status}">${icon(STI[s.status] || 'circle', s.status === 'running' ? 'codicon-modifier-spin' : '')}<div><div class="st-title">${icon(s.icon || 'circle')} ${esc(s.title)}</div>${s.detail ? `<pre>${esc(s.detail)}</pre>` : ''}</div></li>`).join('');
-      const busy = j.status === 'running'; go.disabled = busy || !p.auto; cancel.classList.toggle('hidden', !busy);
-      if (!busy) {
+    const host = box.querySelector('.hi-host');
+    const uninstallButtons = box.querySelectorAll('.hi-un');
+    panel.update = op => {
+      const busy = !!op;
+      go.disabled = busy || !p.auto;
+      if (host) host.disabled = busy;
+      uninstallButtons.forEach(b => { b.disabled = busy; });
+      cancel.classList.toggle('hidden', !op?.jobId);
+      cancel.disabled = !!op?.cancelling;
+      steps.innerHTML = op?.steps ?? feedback.steps ?? '';
+      res.innerHTML = op?.message ?? feedback.message ?? '';
+    };
+    panel.update(operations.get(name));
+
+    function begin(message) {
+      if (operations.has(name)) return;
+      const op = { message, steps: '' };
+      operations.set(name, op);
+      updatePanels(name);
+      return op;
+    }
+    function finish(op, message) {
+      if (operations.get(name) !== op) return;
+      operations.delete(name);
+      for (const [target, view] of panels) {
+        if (view.name === name && isProjectCurrent(name, target)) {
+          renderHostInstall(name, target, { message, steps: op.steps });
+        }
+      }
+    }
+    const draw = (op, j) => {
+      if (operations.get(name) !== op) return;
+      op.steps = (j.steps || []).map(s => `<li class="st-${s.status}">${icon(STI[s.status] || 'circle', s.status === 'running' ? 'codicon-modifier-spin' : '')}<div><div class="st-title">${icon(s.icon || 'circle')} ${esc(s.title)}</div>${s.detail ? `<pre>${esc(s.detail)}</pre>` : ''}</div></li>`).join('');
+      if (j.status === 'running') {
+        op.message = '';
+        updatePanels(name);
+      } else {
         const r = j.result || {};
-        res.innerHTML = j.status === 'cancelled' ? `<p class="wz-result bad">${icon('circle-slash')} 已取消。</p>` : j.status === 'error' ? `<p class="wz-result bad">${icon('error')} 安装失败：${esc(j.error)}。可以按下面的手动步骤操作。</p>`
+        const message = j.status === 'cancelled' ? `<p class="wz-result bad">${icon('circle-slash')} 已取消。</p>` : j.status === 'error' ? `<p class="wz-result bad">${icon('error')} 安装失败：${esc(j.error)}</p>`
           : r.ok ? `<p class="wz-result ok">${icon('pass-filled')} 已安装到 ${esc(r.host)} 并已打开，去软件里试试吧。</p>${(r.notes || []).map(n => `<p class="muted small">${icon('info')} ${esc(n)}</p>`).join('')}`
-          : `<p class="wz-result bad">${icon('warning')} ${esc(r.reason || '需要手动完成')}</p><ol class="install-steps">${(r.manual || []).map(s => `<li>${esc(s)}</li>`).join('')}</ol>`;
-        if (j.status !== 'running' && r.ok) setTimeout(() => renderHostInstall(name, sel).then(() => { const b2 = $(sel); b2.querySelector('.hi-steps').innerHTML = steps.innerHTML; b2.querySelector('.hi-result').innerHTML = res.innerHTML; }), 50);
+          : `<p class="wz-result bad">${icon('warning')} ${esc(r.reason || '需要手动完成')}</p>${r.manual?.length ? `<ol class="install-steps">${r.manual.map(s => `<li>${esc(s)}</li>`).join('')}</ol>` : ''}`;
+        finish(op, message);
       }
     };
-    go.onclick = async () => {
-      res.innerHTML = ''; go.disabled = true;
-      try {
-        const { jobId } = await api(`/projects/${name}/host-install`, { method: 'POST', body: { host: box.querySelector('.hi-host')?.value } });
-        jobs[sel] = jobId; cancel.onclick = () => api(`/agent/jobs/${jobId}/cancel`, { method: 'POST', body: {} });
-        const es = new EventSource(`/api/agent/jobs/${jobId}/events`);
-        const on = ev => { try { const j = JSON.parse(ev.data); if (!j.id) return; draw(j); if (j.status !== 'running') es.close(); } catch {} };
-        es.addEventListener('job', on); es.addEventListener('snapshot', on); es.addEventListener('done', on);
-        es.onerror = async () => { es.close(); for (;;) { const j = await api('/agent/jobs/' + jobId); draw(j); if (j.status !== 'running') break; await new Promise(r => setTimeout(r, 500)); } };
-      } catch (e) { toast(e.message, 'err'); go.disabled = false; }
+    cancel.onclick = async () => {
+      const op = operations.get(name);
+      if (!op?.jobId || op.cancelling) return;
+      op.cancelling = true;
+      updatePanels(name);
+      try { await api(`/agent/jobs/${op.jobId}/cancel`, { method: 'POST', body: {} }); }
+      catch (e) { toast(e.message, 'err'); op.cancelling = false; updatePanels(name); }
     };
-    $$(`${sel} .hi-un`).forEach(b => b.onclick = async () => {
-      b.disabled = true;
-      try { const r = await api(`/projects/${name}/host-uninstall`, { method: 'POST', body: { host: b.dataset.k } }); toast('已卸载并清理', 'ok'); await renderHostInstall(name, sel); $(sel).querySelector('.hi-result').innerHTML = `<p class="wz-result ok">${icon('trash')} 已卸载/清理</p><pre class="code-block small">${esc(r.log.join('\n'))}</pre>`; }
-      catch (e) { toast(e.message, 'err'); b.disabled = false; }
+    go.onclick = async () => {
+      const op = begin('正在准备安装…');
+      if (!op) return;
+      try {
+        const { jobId } = await api(`/projects/${name}/host-install`, { method: 'POST', body: { host: host?.value } });
+        op.jobId = jobId;
+        updatePanels(name);
+        const es = new EventSource(`/api/agent/jobs/${jobId}/events`);
+        const on = ev => { try { const j = JSON.parse(ev.data); if (!j.id) return; draw(op, j); if (j.status !== 'running') es.close(); } catch {} };
+        es.addEventListener('job', on); es.addEventListener('snapshot', on); es.addEventListener('done', on);
+        es.onerror = async () => {
+          es.close();
+          try {
+            while (operations.get(name) === op) {
+              const j = await api('/agent/jobs/' + jobId); draw(op, j);
+              if (j.status !== 'running') break;
+              await new Promise(r => setTimeout(r, 500));
+            }
+          } catch (e) { finish(op, `<p class="wz-result bad">无法查询安装进度。 ${esc(e.message)}</p>`); }
+        };
+      } catch (e) { finish(op, `<p class="wz-result bad">无法开始安装。 ${esc(e.message)}</p>`); }
+    };
+    uninstallButtons.forEach(b => b.onclick = async () => {
+      const op = begin('正在卸载…');
+      if (!op) return;
+      try {
+        const r = await api(`/projects/${name}/host-uninstall`, { method: 'POST', body: { host: b.dataset.k } });
+        finish(op, `<p class="wz-result ok">${icon('pass-filled')} 已卸载并清理。</p>${r.log.length ? `<details><summary>卸载详情</summary><pre class="code-block small">${esc(r.log.join('\n'))}</pre></details>` : ''}`);
+      } catch (e) {
+        finish(op, `<p class="wz-result bad">${icon('error')} 卸载失败，可以重试。</p><pre class="code-block small">${esc(e.message)}</pre>`);
+      }
     });
   }
   // 挂钩：打开项目 / 安装向导渲染时一起渲染
