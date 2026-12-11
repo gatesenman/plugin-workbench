@@ -203,10 +203,17 @@ test('AI-first：描述 → 识别 Chrome → 编辑方案 → 生成/构建/校
   await page.click('#btn-iterate');
   await expect(page.locator('#agent-steps li').first()).toContainText('AI 迭代', { timeout: 30000 });
   await expect(page.locator('#run-status')).toHaveText(/完成/, { timeout: 30000 });
+  // Switching the current project does not change which project the home result delivers.
+  await page.evaluate(async () => {
+    await api('/projects', { method: 'POST', body: { vendorId: 'chrome', name: 'other-home-project' } });
+    await openProject('other-home-project');
+  });
+  await page.click('#act-home');
   // 打包发布
   await page.click('#btn-ship');
   await expect(page.locator('#flow-steps li[data-k=ship]')).toHaveClass(/done/, { timeout: 30000 });
   expect(fs.existsSync(path.join(dir, 'dist', 'publish-0.0.1.json'))).toBeTruthy();
+  expect(fs.existsSync(path.join(WS, 'other-home-project', 'dist'))).toBeFalsy();
 });
 
 test('AI-first：未知宿主自动扩展适配器 + 构建失败自动修复循环', async () => {
@@ -257,13 +264,63 @@ test('软件化外壳：主题切换、发布中心、活动记录抽屉', async
   await page.click('#btn-theme');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   await page.click('#nav [data-view=publish]');
-  await expect(page.locator('#publish-table tbody tr[data-n=ai-first-md]')).toContainText('可发布');
+  await expect(page.locator('#publish-table tbody tr[data-n=ai-first-md]')).toContainText('发布清单已生成');
   await page.click('#btn-log');
   await expect(page.locator('#panel')).toHaveClass(/open/);
   await expect(page.locator('#log')).toBeVisible();
   await page.click('#btn-log-close');
   await page.click('#nav [data-view=settings]');
   await expect(page.locator('#s-provider')).toBeVisible();
+});
+
+test('交付流程报告失败、重用当前构建，并在外部编辑后停用旧安装包', async () => {
+  const name = 'delivery-retry';
+  const dir = path.join(WS, name), file = path.join(dir, 'background.js');
+  await page.evaluate(async name => {
+    await api('/projects', { method: 'POST', body: { vendorId: 'chrome', name } });
+  }, name);
+  const original = fs.readFileSync(file, 'utf8');
+  fs.writeFileSync(file, 'function (( {');
+  await page.click('#nav [data-view=publish]');
+  const row = page.locator(`#publish-table tr[data-n=${name}]`);
+  await row.locator('.pub-ship').click();
+  await expect(page.locator('#publish-feedback')).toContainText('构建失败');
+  await expect(row).toContainText('构建失败');
+  expect(fs.existsSync(path.join(dir, 'dist'))).toBeFalsy();
+
+  await page.click('#nav [data-view=projects]');
+  await page.fill('#proj-search', 'unmatched');
+  await expect(page.locator('#proj-no-results')).toBeVisible();
+  await page.click('#proj-reset');
+  await page.fill('#proj-search', name);
+  await page.selectOption('#proj-filter', 'failed');
+  const card = page.locator(`#proj-list li[data-n=${name}]`);
+  await expect(card).toContainText('构建失败');
+  await card.press('Enter');
+  await expect(page.locator('#project-next')).toContainText('构建当前源文件');
+  await expect(page.locator('#pipe-buttons [data-stage=package]')).toBeDisabled();
+  fs.writeFileSync(file, original);
+  await page.click('#pipe-buttons [data-stage=build]');
+  await expectStage('ok', 'build');
+  const readMeta = () => JSON.parse(fs.readFileSync(path.join(dir, '.pluginide.json'), 'utf8'));
+  const countBuilds = () => readMeta().history.filter(entry => entry.stage === 'build').length;
+  const builds = countBuilds();
+  await page.click('#nav [data-view=publish]');
+  await row.locator('.pub-ship').click();
+  await expect(page.locator('#publish-feedback')).toContainText('本地发布演练清单已就绪');
+  await expect(row).toContainText('发布清单已生成');
+  expect(countBuilds()).toBe(builds);
+  expect(fs.existsSync(path.join(dir, 'dist', 'publish-0.0.1.json'))).toBeTruthy();
+
+  fs.appendFileSync(file, '\n// edited outside the Workbench\n');
+  await row.locator('.pub-open').click();
+  await expect(page.locator('#pd-artifacts')).toContainText('请重新打包');
+  await expect(page.locator('#pipe-buttons [data-stage=publish]')).toBeDisabled();
+  await expect(page.locator('#pd-install')).toBeHidden();
+  expect(fs.existsSync(path.join(dir, readMeta().artifact.file))).toBeTruthy();
+  await page.click('#nav [data-view=projects]');
+  await page.selectOption('#proj-filter', '');
+  await page.fill('#proj-search', '');
 });
 
 test('代码子页：按需加载内嵌编辑器（带加载占位）', async () => {

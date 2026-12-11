@@ -126,8 +126,9 @@
             <div class="row-end">
               <button type="button" id="btn-open-ide" class="btn btn-ghost btn-sm"><i class="codicon codicon-vm"></i> 在 IDE 中打开</button>
               <button type="button" id="btn-undo" class="btn btn-ghost btn-sm"><i class="codicon codicon-discard"></i> 撤销上次 AI 改动</button>
-              <button type="button" id="btn-ship" class="btn btn-primary"><i class="codicon codicon-package"></i> 打包 + 发布（dry-run）</button>
+              <button type="button" id="btn-ship" class="btn btn-primary"><i class="codicon codicon-package"></i> 准备交付</button>
             </div>
+            <p id="run-delivery" class="workflow-message small muted" role="status"></p>
           </div>
         </section>
 
@@ -160,8 +161,20 @@
               <button type="button" class="btn btn-primary" data-goto="home"><i class="codicon codicon-sparkle"></i> 用 AI 新建</button>
             </div>
           </div>
+          <div id="proj-filters" class="toolbar hidden">
+            <input type="search" id="proj-search" aria-label="搜索项目" placeholder="搜索项目、宿主或插件类型">
+            <select id="proj-filter" aria-label="按项目状态筛选">
+              <option value="">全部状态</option>
+              <option value="progress">进行中</option>
+              <option value="failed">需要处理</option>
+              <option value="ready">有可用安装包</option>
+              <option value="deprecated">已弃用</option>
+            </select>
+            <span id="proj-results" class="muted small" role="status"></span>
+          </div>
           <ul id="proj-list" class="proj-grid"></ul>
           <div id="proj-empty" class="empty-state"><i class="codicon codicon-folder-library"></i><p>还没有项目</p><small>回到首页，用一句话描述你的第一个插件。</small></div>
+          <div id="proj-no-results" class="empty-state hidden"><i class="codicon codicon-search"></i><p>没有符合条件的项目</p><button id="proj-reset" type="button" class="btn btn-secondary btn-sm">清除筛选</button></div>
         </section>
 
         <!-- 项目详情 -->
@@ -175,11 +188,12 @@
               <button type="button" data-stage="build" class="btn btn-secondary btn-stage"><i class="codicon codicon-tools"></i><span>构建</span></button>
               <button type="button" data-stage="validate" class="btn btn-secondary btn-stage"><i class="codicon codicon-beaker"></i><span>AI 校验</span></button>
               <button type="button" data-stage="package" class="btn btn-secondary btn-stage"><i class="codicon codicon-package"></i><span>打包</span></button>
-              <button type="button" data-stage="publish" class="btn btn-primary btn-stage"><i class="codicon codicon-cloud-upload"></i><span>发布（dry-run）</span></button>
+              <button type="button" data-stage="publish" class="btn btn-secondary btn-stage"><i class="codicon codicon-cloud-upload"></i><span>生成发布清单</span></button>
             </div>
           </div>
           <div class="demo-banner hidden" data-demo-banner></div>
           <div id="pipeline-bar" class="stepper" aria-label="生命周期"></div>
+          <p id="project-next" class="workflow-message small muted" role="status"></p>
           <div id="tabs" class="segmented" role="tablist">
             <button type="button" data-tab="overview" class="on" role="tab"><i class="codicon codicon-dashboard"></i> 概览</button>
             <button type="button" data-tab="aidev" role="tab"><i class="codicon codicon-sparkle"></i> AI 开发</button>
@@ -205,7 +219,7 @@
               </div>
             </div>
             <div class="card">
-              <h3><i class="codicon codicon-file-zip"></i> 产物</h3>
+              <h3><i class="codicon codicon-file-zip"></i> 安装包与交付</h3>
               <div id="pd-artifacts" class="muted">尚未打包。</div>
               <div id="pd-hostinstall" class="install-box hostinstall hidden"></div>
               <div id="pd-install" class="install-box hidden"></div>
@@ -327,10 +341,11 @@
         <!-- 发布中心 -->
         <section id="page-publish" class="page">
           <div class="page-head">
-            <div><h1>发布中心</h1><p class="muted">所有项目的打包产物与发布记录。真实发布需要配置商店凭据，当前生成 dry-run 发布清单。</p></div>
+            <div><h1>发布中心</h1><p class="muted">准备安装包和本地发布演练清单。发布到商店需在对应的开发者后台提交。</p></div>
           </div>
           <div id="publish-stats" class="stats"></div>
-          <div class="card table-card"><table id="publish-table" class="table"><thead><tr><th>项目</th><th>宿主</th><th>版本</th><th>状态</th><th>产物</th><th>发布</th><th></th></tr></thead><tbody></tbody></table>
+          <p id="publish-feedback" class="workflow-message small muted" role="status"></p>
+          <div class="card table-card"><table id="publish-table" class="table"><thead><tr><th>项目</th><th>宿主</th><th>版本</th><th>状态</th><th>安装包</th><th>发布清单</th><th aria-label="操作"></th></tr></thead><tbody></tbody></table>
           <div id="publish-empty" class="empty-state hidden"><i class="codicon codicon-rocket"></i><p>暂无项目</p></div></div>
         </section>
 

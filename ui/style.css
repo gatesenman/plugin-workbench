@@ -86,10 +86,15 @@
 .proj-grid li { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-4); background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--r-lg); cursor: pointer; box-shadow: var(--shadow-xs); transition: all var(--dur) var(--ease); }
 .proj-grid li:hover { border-color: var(--border-strong); box-shadow: var(--shadow-md); transform: translateY(-1px); }
 .proj-grid li.sel { border-color: var(--accent); }
+.proj-grid li:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#proj-filters { align-items: center; flex-wrap: wrap; }
+#proj-search { flex: 1 1 220px; max-width: 460px; }
+.workflow-message:not(:empty) { padding: var(--sp-2) var(--sp-3); background: var(--bg-subtle); border-radius: var(--r-md); }
+.workflow-message:empty { display: none; }
 .pc-head { display: flex; align-items: center; gap: var(--sp-3); }
 .pc-icon { width: 36px; height: 36px; border-radius: var(--r-md); display: inline-flex; align-items: center; justify-content: center; background: var(--accent-soft); color: var(--accent); font-size: 18px; flex-shrink: 0; }
 .pc-foot { display: flex; align-items: center; gap: var(--sp-2); justify-content: space-between; font-size: var(--fs-sm); color: var(--fg-muted); }
-.pc-bar { display: flex; gap: 3px; } .pc-bar i { width: 18px; height: 4px; border-radius: 2px; background: var(--bg-subtle); } .pc-bar i.ok { background: var(--success); } .pc-bar i.fail { background: var(--danger); }
+.publish-actions { text-align: right; white-space: nowrap; }
 
 /* 项目详情 */
 #page-project .stepper { background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--r-lg); padding: var(--sp-2) var(--sp-3); }

@@ -163,18 +163,18 @@ const INSTALLERS = {
 };
 
 function targetHost(name, hostKey) {
-  const m = L().meta(name), a = registry.resolve(m.vendorId) || { family: m.family, name: m.vendorName }, scan = hosts.scan();
+  const m = L().projectState(name), a = registry.resolve(m.vendorId) || { family: m.family, name: m.vendorName }, scan = hosts.scan();
   const fv = hosts.forVendor(m.vendorId, a.family, scan);
   const host = hostKey ? scan.hosts.find(h => h.key === hostKey && h.installed) : fv.best;
   return { m, a, host, fv };
 }
 function plan(name, hostKey) {
   const { m, a, host, fv } = targetHost(name, hostKey), dir = L().pdir(name);
-  const art = m.artifact ? path.join(dir, m.artifact.file) : null, unpacked = path.join(dir, 'build');
+  const art = m.artifactReady ? path.join(dir, m.artifact.file) : null, unpacked = path.join(dir, 'build');
   const auto = !!INSTALLERS[a.family];
   return { project: name, family: a.family, vendor: a.name, packaged: !!art, artifact: art, unpacked, host, candidates: fv.candidates.map(h => ({ key: h.key, name: h.name, installed: h.installed, version: h.version, path: h.path })),
     auto: auto && !!host, installed: m.installs || {}, manual: manualSteps(a.family, host?.name || a.name, art || '(请先打包)', unpacked),
-    reason: !art ? '还没有安装包，请先打包。' : !host ? `这台电脑上没有检测到 ${fv.candidates.map(h => h.name).join(' / ') || a.name}。` : !auto ? `暂不支持自动安装到 ${host.name}，请按下面的步骤手动操作。` : '' };
+    reason: !art ? '当前版本没有可用安装包，请先构建并打包。' : !host ? `这台电脑上没有检测到 ${fv.candidates.map(h => h.name).join(' / ') || a.name}。` : !auto ? `暂不支持自动安装到 ${host.name}，请按下面的步骤手动操作。` : '' };
 }
 function installAndOpen(name, { hostKey } = {}) {
   const startJob = require('./agent').startJob;

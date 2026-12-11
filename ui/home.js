@@ -1,7 +1,7 @@
 // AI-first 首页：描述 → 识别宿主 → 可编辑方案 → 生成/构建/自动修复（可见步骤）→ 迭代 → 打包发布
 // P1: SSE 流式步骤、取消、确认模式
 const H = { intent: null, plan: null, job: null, project: null, es: null, jobId: null };
-const escH = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const escH = escapeHtml;
 const EXAMPLES = [
   ['chrome', '做一个 Chrome 扩展，一键把当前网页保存为 Markdown，并支持快捷键'],
   ['code', '给 VS Code 写个插件，统计当前文件的代码行数并显示在状态栏'],
@@ -28,8 +28,8 @@ function renderRecent(ps) {
   const list = (ps || []).slice(0, 8);
   $('#recent-empty')?.classList.toggle('hidden', list.length > 0);
   $('#recent-list').innerHTML = list.map(p => {
-    const st = p.stages || {}, last = ['publish', 'package', 'validate', 'build', 'init'].find(k => st[k]);
-    return `<li data-n="${escH(p.name)}">${icon(p.origin === 'ai-first' ? 'sparkle' : 'plug')}<span class="li-body"><span class="li-title">${escH(p.name)}</span><small>${escH(p.vendorName)} · v${escH(p.version)} · ${fmtTime(p.updatedAt)}</small></span><span class="cat-pill ${st[last]?.ok === false ? 'bad' : ''}">${last || 'init'}</span></li>`;
+    const { label, style } = projectProgress(p);
+    return `<li data-n="${escH(p.name)}">${icon(p.origin === 'ai-first' ? 'sparkle' : 'plug')}<span class="li-body"><span class="li-title">${escH(p.name)}</span><small>${escH(p.vendorName)} · v${escH(p.version)} · ${fmtTime(p.updatedAt)}</small></span><span class="badge ${style || ''}">${label}</span></li>`;
   }).join('');
   $$('#recent-list li').forEach(li => li.onclick = () => openProject(li.dataset.n));
 }
@@ -188,6 +188,9 @@ async function pollJob(jobId) {
 }
 
 async function afterJob(j) {
+  $('#run-delivery').textContent = '';
+  $('#run-install').classList.add('hidden');
+  $('#run-hostinstall').classList.add('hidden');
   if (j.project) { H.project = j.project; await openProject(j.project, { stay: true }); }
   if (j.status === 'cancelled') {
     activityPush(`任务已取消${j.project ? ' · ' + j.project : ''}`);
@@ -245,12 +248,20 @@ $('#btn-iterate').onclick = async () => {
 };
 $('#btn-open-ide').onclick = () => { if (S.info.ide) tab('code'); else tab('files'); };
 $('#btn-ship').onclick = async () => {
-  if (!S.proj) return;
+  const name = H.project;
+  if (!name) return;
+  const button = $('#btn-ship'), status = $('#run-delivery');
+  button.disabled = true;
+  $('#run-install').classList.add('hidden');
+  $('#run-hostinstall').classList.add('hidden');
   flow('ship');
-  for (const st of ['build', 'package', 'publish']) { const r = await runStage(st); if (!r?.ok) { flow('ship', 'bad'); return; } }
-  flow('ship', 'done');
-  addMsg('bot', `【AI 智能体】已打包 ${S.meta?.artifact?.file || ''}。下面有「如何安装」步骤；刚才的发布只是演练，没有真正上架。`);
-  window.V12?.renderInstall(S.proj, '#run-install');
+  try {
+    const ok = await prepareRelease(name, text => { status.textContent = text; });
+    if (H.project !== name) return;
+    flow('ship', ok ? 'done' : 'bad');
+    // A package can be ready even when generating the release manifest failed.
+    await window.V12?.renderInstall(name, '#run-install');
+  } finally { button.disabled = false; }
 };
 $('#btn-undo').onclick = async () => {
   const name = H.project || S.proj; if (!name) return;

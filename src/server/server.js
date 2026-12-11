@@ -84,7 +84,7 @@ async function start({ port = 0, appRoot = path.join(__dirname, '..', '..') } = 
   app.post('/api/vendors/ai-extend', h(req => L.aiExtendVendor(req.body.description, getSettings())));
   app.get('/api/projects', h(() => L.list()));
   app.post('/api/projects', h(req => L.create(req.body)));
-  app.get('/api/projects/:n', h(req => ({ ...L.meta(req.params.n), dir: L.pdir(req.params.n), files: L.files(req.params.n) })));
+  app.get('/api/projects/:n', h(req => ({ ...L.projectState(req.params.n), dir: L.pdir(req.params.n), files: L.files(req.params.n) })));
   app.get('/api/projects/:n/file', h(req => ({ content: L.readFile(req.params.n, req.query.path) })));
   app.put('/api/projects/:n/file', h(req => L.writeFile(req.params.n, req.body.path, req.body.content)));
   app.post('/api/projects/:n/build', h(req => L.build(req.params.n)));

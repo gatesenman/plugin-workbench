@@ -35,9 +35,14 @@
 
   // —— 一键安装并打开测试 ——
   const jobs = {};
+  const installRequests = new Map();
   async function renderHostInstall(name, sel) {
     const box = $(sel); if (!box || !name) return;
-    let p; try { p = await api(`/projects/${name}/host-install`); } catch { box.classList.add('hidden'); return; }
+    const request = {};
+    installRequests.set(sel, request);
+    const isCurrent = () => installRequests.get(sel) === request && (sel === '#pd-hostinstall' ? S.proj === name : H.project === name);
+    let p; try { p = await api(`/projects/${name}/host-install`); } catch { if (isCurrent()) box.classList.add('hidden'); return; }
+    if (!isCurrent()) return;
     if (!p.packaged) { box.classList.add('hidden'); return; }
     const inst = Object.entries(p.installed || {});
     const cands = p.candidates.filter(h => h.installed);
@@ -84,7 +89,7 @@
   }
   // 挂钩：打开项目 / 安装向导渲染时一起渲染
   const origOpen = window.PluginIDE?.openProject;
-  if (origOpen) { const w = async (n, o) => { const r = await origOpen(n, o); renderHostInstall(n, '#pd-hostinstall'); return r; }; window.PluginIDE.openProject = w; try { openProject = w; } catch {} }
+  if (origOpen) { const w = async (n, o) => { const r = await origOpen(n, o); if (S.proj === n) renderHostInstall(n, '#pd-hostinstall'); return r; }; window.PluginIDE.openProject = w; try { openProject = w; } catch {} }
   if (window.V12) { const oi = window.V12.renderInstall; window.V12.renderInstall = async (n, sel) => { await oi(n, sel); if (sel === '#run-install') renderHostInstall(n, '#run-hostinstall'); }; }
   const iv = setInterval(() => { if (S.info) { clearInterval(iv); load(false).catch(() => {}); } }, 200);
   window.V13 = { load, renderHostInstall, state: E };

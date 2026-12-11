@@ -60,11 +60,17 @@
   $('#btn-save-settings')?.addEventListener('click', () => setTimeout(async () => { try { S.info = await api('/info'); } catch {} renderBanner(); renderPresets(); }, 300));
 
   // —— 安装向导 + 发布说明 ——
+  const installRequests = new Map();
   async function renderInstall(name, sel) {
     const box = $(sel); if (!box || !name) return;
-    let g; try { g = await api(`/projects/${name}/install-guide`); } catch { box.classList.add('hidden'); return; }
+    const request = {};
+    installRequests.set(sel, request);
+    const isCurrent = () => installRequests.get(sel) === request && (sel === '#pd-install' ? S.proj === name : H.project === name);
+    let g; try { g = await api(`/projects/${name}/install-guide`); } catch { if (isCurrent()) box.classList.add('hidden'); return; }
+    if (!isCurrent()) return;
     if (!g.ready) { box.classList.add('hidden'); return; }
     let ex = null; try { if ((S.meta?.releases || []).length || sel === '#run-install') ex = await api(`/projects/${name}/publish-explain`); } catch {}
+    if (!isCurrent()) return;
     const oc = g.oneClick;
     box.innerHTML = `<h4>${icon('desktop-download')} ${esc(g.title)}</h4>
       <ol class="install-steps">${g.steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol>
@@ -142,7 +148,7 @@
   // 挂钩 openProject：每次打开项目刷新安装向导/资料/横幅
   const origOpen = window.PluginIDE?.openProject;
   if (origOpen) {
-    const wrapped = async (n, o) => { const r = await origOpen(n, o); renderBanner(); renderInstall(n, '#pd-install'); renderDocs(); return r; };
+    const wrapped = async (n, o) => { const r = await origOpen(n, o); if (S.proj === n) { renderBanner(); renderInstall(n, '#pd-install'); renderDocs(); } return r; };
     window.PluginIDE.openProject = wrapped;
     try { openProject = wrapped; } catch {}
   }
