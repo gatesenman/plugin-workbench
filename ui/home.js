@@ -246,7 +246,13 @@ $('#btn-iterate').onclick = async () => {
   const b = $('#btn-iterate'); b.disabled = true;
   try { await iterateProject(name, $('#iter-prompt').value.trim()); $('#iter-prompt').value = ''; } catch (e) { log('[error] ' + e.message); } finally { b.disabled = false; }
 };
-$('#btn-open-ide').onclick = () => { if (S.info.ide) tab('code'); else tab('files'); };
+$('#btn-open-ide').onclick = async () => {
+  if (!H.project) return;
+  try {
+    await openProject(H.project);
+    tab(S.info.ide ? 'code' : 'files');
+  } catch (e) { log('[error] ' + e.message); }
+};
 $('#btn-ship').onclick = async () => {
   const name = H.project;
   if (!name) return;

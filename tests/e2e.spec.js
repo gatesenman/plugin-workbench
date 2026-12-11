@@ -312,12 +312,25 @@ test('交付流程报告失败、重用当前构建，并在外部编辑后停�
   expect(countBuilds()).toBe(builds);
   expect(fs.existsSync(path.join(dir, 'dist', 'publish-0.0.1.json'))).toBeTruthy();
 
-  fs.appendFileSync(file, '\n// edited outside the Workbench\n');
   await row.locator('.pub-open').click();
+  const artifactPath = path.join(dir, readMeta().artifact.file);
+  await expect(page.locator('#pd-install')).toBeVisible();
+  // Model a save from the embedded editor, which bypasses the Workbench API.
+  await page.click('#tabs [data-tab=code]');
+  fs.appendFileSync(file, '\n// edited outside the Workbench\n');
+  await page.click('#tabs [data-tab=overview]');
   await expect(page.locator('#pd-artifacts')).toContainText('请重新打包');
   await expect(page.locator('#pipe-buttons [data-stage=publish]')).toBeDisabled();
   await expect(page.locator('#pd-install')).toBeHidden();
-  expect(fs.existsSync(path.join(dir, readMeta().artifact.file))).toBeTruthy();
+  expect(fs.existsSync(artifactPath)).toBeTruthy();
+  expect(await page.evaluate(name => api(`/projects/${name}/publish`, { method: 'POST', body: { dryRun: true } }), name))
+    .toMatchObject({ ok: false });
+
+  // A missing package must also prevent release, even with matching source files.
+  fs.writeFileSync(file, original);
+  fs.rmSync(artifactPath);
+  expect(await page.evaluate(name => api(`/projects/${name}/install-guide`), name)).toMatchObject({ ready: false });
+  expect(await page.evaluate(name => api(`/projects/${name}`), name)).toMatchObject({ artifactReady: false });
   await page.click('#nav [data-view=projects]');
   await page.selectOption('#proj-filter', '');
   await page.fill('#proj-search', '');

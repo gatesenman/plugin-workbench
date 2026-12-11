@@ -103,7 +103,12 @@ const tab = t => {
   if (!document.body.dataset.page || document.body.dataset.page !== 'project') nav('project');
   ptab(t);
 };
-$$('#tabs button').forEach(b => b.onclick = () => ptab(b.dataset.tab));
+$$('#tabs button').forEach(b => b.onclick = () => {
+  const name = S.proj;
+  const leavingCode = name && $('#tab-code').classList.contains('on') && b.dataset.tab !== 'code';
+  ptab(b.dataset.tab);
+  if (leavingCode) openProject(name, { stay: true }).catch(e => log('[error] ' + e.message));
+});
 const setChat = st => { S.chatPref = st; document.body.dataset.chat = st; $('#btn-chat-toggle').classList.toggle('on', st === 'open'); };
 $('#btn-chat-toggle').onclick = () => setChat(document.body.dataset.chat === 'open' ? 'closed' : 'open');
 $('#btn-chat-close').onclick = () => setChat('closed');
@@ -326,7 +331,9 @@ function renderStageActions(p) {
     package: '下一步 · 生成可在宿主中试用的安装包。',
     publish: '下一步 · 生成本地发布演练清单。安装包已经可用。',
   };
-  $('#project-next').textContent = p.status === 'deprecated' ? '此项目已标记为弃用。' : hints[next] || '安装包与本地发布清单已就绪。';
+  const running = S.running?.name === S.proj ? S.running.stage : null;
+  $('#project-next').textContent = running ? `正在执行${stageLabel(running)}…`
+    : p.status === 'deprecated' ? '此项目已标记为弃用。' : hints[next] || '安装包与本地发布清单已就绪。';
 }
 
 async function openFile(f) {
