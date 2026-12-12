@@ -4,19 +4,19 @@
   "description": "插件工坊 · 通用 AI 辅助插件开发工作台",
   "main": "electron/main.js",
   "scripts": {
-    "setup": "bash scripts/setup-ide.sh",
+    "setup": "node scripts/setup-ide.js",
     "start": "electron .",
     "web": "node src/server/server.js",
     "test": "playwright test",
-    "test:packaged": "PLUGIN_IDE_EXE=dist-app/linux-unpacked/plugin-lifecycle-ide playwright test",
+    "test:packaged": "node scripts/test-packaged.js",
     "dist:linux": "electron-builder --linux AppImage deb --x64",
     "dist:dir": "electron-builder --linux dir",
     "dist:win": "electron-builder --win nsis dir --x64",
     "dist:mac": "electron-builder --mac dmg",
     "test:unit": "node tests/ai.unit.js && node tests/agent.unit.js && node tests/extras.unit.js && node tests/hosts.unit.js",
     "test:all": "npm run test:unit && playwright test",
-    "setup:win": "PLUGIN_IDE_SETUP_TARGET=win bash scripts/setup-ide.sh",
-    "setup:all": "PLUGIN_IDE_SETUP_TARGET=all bash scripts/setup-ide.sh",
+    "setup:win": "npm run setup -- win",
+    "setup:all": "npm run setup -- all",
     "dist:win:nsis": "electron-builder --win nsis --x64"
   },
   "keywords": [],
@@ -49,9 +49,7 @@
       "extensions/**",
       "package.json",
       "!**/*.zip",
-      "!vendor/**",
-      "build/icon.png",
-      "build/icon.ico"
+      "!vendor/**"
     ],
     "linux": {
       "target": [
@@ -61,7 +59,7 @@
       "category": "Development",
       "executableName": "plugin-workbench",
       "maintainer": "PluginWorkbench <dev@example.com>",
-      "icon": "build/icon.png",
+      "icon": "ui/assets/app-icon.png",
       "artifactName": "PluginWorkbench-${version}-linux-${arch}.${ext}",
       "extraResources": [
         {
@@ -85,21 +83,14 @@
           ]
         }
       ],
-      "icon": "build/icon.ico",
+      "icon": "ui/assets/app-icon.png",
       "artifactName": "PluginWorkbench-${version}-win-${arch}.${ext}",
       "executableName": "PluginWorkbench",
       "extraResources": [
         {
-          "from": "vendor/code-server",
-          "to": "app/vendor/code-server"
-        },
-        {
-          "from": "build/icon.ico",
-          "to": "icon.ico"
-        },
-        {
-          "from": "build/icon.png",
-          "to": "icon.png"
+          "from": "vendor",
+          "to": "app/vendor",
+          "filter": ["code-server"]
         }
       ],
       "signExecutable": false
@@ -120,7 +111,7 @@
     "mac": {
       "target": "dmg",
       "category": "public.app-category.developer-tools",
-      "icon": "build/icon.png",
+      "icon": "ui/assets/app-icon.png",
       "artifactName": "PluginWorkbench-${version}-mac-${arch}.${ext}"
     },
     "forceCodeSigning": false
