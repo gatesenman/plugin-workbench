@@ -163,46 +163,96 @@ const INSTALLERS = {
 };
 
 function targetHost(name, hostKey) {
-  const m = L().meta(name), a = registry.resolve(m.vendorId) || { family: m.family, name: m.vendorName }, scan = hosts.scan();
+  const m = L().projectState(name), a = registry.resolve(m.vendorId) || { family: m.family, name: m.vendorName }, scan = hosts.scan();
   const fv = hosts.forVendor(m.vendorId, a.family, scan);
-  const host = hostKey ? scan.hosts.find(h => h.key === hostKey && h.installed) : fv.best;
+  const host = hostKey ? fv.candidates.find(h => h.key === hostKey && h.installed) : fv.best;
   return { m, a, host, fv };
 }
 function plan(name, hostKey) {
   const { m, a, host, fv } = targetHost(name, hostKey), dir = L().pdir(name);
-  const art = m.artifact ? path.join(dir, m.artifact.file) : null, unpacked = path.join(dir, 'build');
+  const art = m.artifactReady ? path.join(dir, m.artifact.file) : null, unpacked = path.join(dir, 'build');
   const auto = !!INSTALLERS[a.family];
-  return { project: name, family: a.family, vendor: a.name, packaged: !!art, artifact: art, unpacked, host, candidates: fv.candidates.map(h => ({ key: h.key, name: h.name, installed: h.installed, version: h.version, path: h.path })),
-    auto: auto && !!host, installed: m.installs || {}, manual: manualSteps(a.family, host?.name || a.name, art || '(请先打包)', unpacked),
-    reason: !art ? '还没有安装包，请先打包。' : !host ? `这台电脑上没有检测到 ${fv.candidates.map(h => h.name).join(' / ') || a.name}。` : !auto ? `暂不支持自动安装到 ${host.name}，请按下面的步骤手动操作。` : '' };
+  return { project: name, version: m.version, family: a.family, vendor: a.name, packaged: !!art, artifact: art, unpacked, host, candidates: fv.candidates.map(h => ({ key: h.key, name: h.name, installed: h.installed, version: h.version, path: h.path })),
+    auto: !!art && auto && !!host, installed: m.installs || {}, manual: manualSteps(a.family, host?.name || a.name, art || '(请先打包)', unpacked),
+    reason: !art ? '当前版本没有可用安装包，请先构建并打包。'
+      : !host && hostKey ? '所选软件未安装或不兼容，请选择已安装的兼容宿主。'
+      : !host ? `这台电脑上没有检测到 ${fv.candidates.map(h => h.name).join(' / ') || a.name}。`
+      : !auto ? `暂不支持自动安装到 ${host.name}，请按下面的步骤手动操作。` : '' };
 }
+const operations = new Set();
+
+function claimOperation(name) {
+  if (operations.has(name)) throw new Error('此项目已有安装或卸载任务正在运行，请稍后重试。');
+  operations.add(name);
+}
+
 function installAndOpen(name, { hostKey } = {}) {
   const startJob = require('./agent').startJob;
+  claimOperation(name);
   return startJob('host-install', name, async (ctx) => {
-    const p = plan(name, hostKey);
-    const s0 = ctx.step('检查安装包与目标软件', 'checklist');
-    if (!p.packaged) { ctx.done(s0, false, p.reason); return { ok: false, manual: p.manual, reason: p.reason }; }
-    if (!p.host || !INSTALLERS[p.family]) { ctx.done(s0, null, p.reason); return { ok: false, manual: p.manual, reason: p.reason }; }
-    ctx.done(s0, true, `${p.host.name} ${p.host.version || ''}\n${p.host.path}`);
-    ctx.check();
-    const c = { ...ctx, onCancel: ctx.onCancel, step: (t, i) => { ctx.check(); return ctx.step(t, i); }, project: name, host: p.host, art: p.artifact, unpacked: p.unpacked };
-    const r = await INSTALLERS[p.family](c);
-    if (r.manual) { const s = ctx.step('需要手动完成', 'info'); ctx.done(s, null, (r.note ? r.note + '\n' : '') + r.manual.join('\n')); if (r.launchArgs) launch(p.host.path, r.launchArgs); return { ok: false, manual: r.manual, reason: r.note || '' }; }
-    const m = L().meta(name); m.installs = m.installs || {}; m.installs[p.host.key] = { host: p.host.name, at: new Date().toISOString(), version: m.version, ...r.record }; L().saveMeta(name, m);
-    return { ok: true, host: p.host.name, notes: r.notes || [] };
+    try {
+      ctx.check();
+      const p = plan(name, hostKey);
+      const s0 = ctx.step('检查安装包与目标软件', 'checklist');
+      if (!p.auto) { ctx.done(s0, p.packaged ? null : false, p.reason); return { ok: false, manual: p.manual, reason: p.reason }; }
+      ctx.done(s0, true, `${p.host.name} ${p.host.version || ''}\n${p.host.path}`);
+      const c = { ...ctx, step: (t, i) => { ctx.check(); return ctx.step(t, i); }, project: name, host: p.host, art: p.artifact, unpacked: p.unpacked };
+      const r = await INSTALLERS[p.family](c);
+      if (r.manual) { const s = ctx.step('需要手动完成', 'info'); ctx.done(s, null, (r.note ? r.note + '\n' : '') + r.manual.join('\n')); if (r.launchArgs) launch(p.host.path, r.launchArgs); return { ok: false, manual: r.manual, reason: r.note || '' }; }
+      const m = L().meta(name);
+      m.installs = m.installs || {};
+      m.installs[p.host.key] = { host: p.host.name, at: new Date().toISOString(), version: p.version, ...r.record };
+      L().saveMeta(name, m);
+      return { ok: true, host: p.host.name, notes: r.notes || [] };
+    } finally { operations.delete(name); }
   });
 }
-async function uninstall(name, hostKey) {
-  const m = L().meta(name), rec = (m.installs || {})[hostKey]; if (!rec) throw new Error('没有该宿主的安装记录');
+
+async function cleanInstall(rec) {
   const log = [];
-  if (rec.kind === 'vscode') { const r = await run(null, rec.cli, ['--uninstall-extension', rec.extId]); log.push(r.out || `exit ${r.code}`); }
-  if (rec.kind === 'blender') { const r = rec.ext ? await run(null, rec.exe, ['--command', 'extension', 'remove', 'user_default.' + rec.module]) : await run(null, rec.exe, ['--background', '--python-expr', `import bpy;bpy.ops.preferences.addon_disable(module='${rec.module}');bpy.ops.preferences.addon_remove(module='${rec.module}');bpy.ops.wm.save_userpref()`]); log.push(r.out || `exit ${r.code}`); }
-  if (rec.kind === 'office-reg') { const r = await regDel(rec.key, rec.name); log.push(`删除 ${rec.key}\\${rec.name}: ${r.code === 0 ? 'OK' : r.out}`); }
-  if (rec.kind === 'upia') { const r = await run(null, rec.exe, [isWin() ? '/remove' : '--remove', rec.id]); log.push(r.out); }
-  if (rec.kind === 'browser-profile') { try { if (isWin()) await run(null, 'taskkill', ['/pid', String(rec.pid), '/T', '/F']); else process.kill(rec.pid); log.push('已关闭测试浏览器'); } catch {} await new Promise(r => setTimeout(r, 800)); fs.rmSync(rec.profile, { recursive: true, force: true }); log.push('已删除测试配置 ' + rec.profile + '（请先关闭测试浏览器窗口）'); }
+  const checked = async result => {
+    const { code, out } = await result;
+    if (code !== 0) throw new Error(out.trim().slice(-800) || `宿主命令退出码 ${code ?? '未知'}`);
+    if (out) log.push(out);
+  };
+  if (rec.kind === 'vscode') await checked(run(null, rec.cli, ['--uninstall-extension', rec.extId]));
+  if (rec.kind === 'blender') await checked(rec.ext ? run(null, rec.exe, ['--command', 'extension', 'remove', 'user_default.' + rec.module]) : run(null, rec.exe, ['--background', '--python-expr', `import bpy;bpy.ops.preferences.addon_disable(module='${rec.module}');bpy.ops.preferences.addon_remove(module='${rec.module}');bpy.ops.wm.save_userpref()`]));
+  if (rec.kind === 'office-reg') { await checked(regDel(rec.key, rec.name)); log.push(`已删除 ${rec.key}\\${rec.name}`); }
+  if (rec.kind === 'upia') await checked(run(null, rec.exe, [isWin() ? '/remove' : '--remove', rec.id]));
+  if (rec.kind === 'browser-profile') {
+    try {
+      if (isWin()) {
+        const result = await run(null, 'taskkill', ['/pid', String(rec.pid), '/T', '/F']);
+        if (result.code === 0) log.push('已关闭测试浏览器');
+      } else {
+        process.kill(rec.pid);
+        log.push('已请求关闭测试浏览器');
+      }
+    } catch {}
+    await new Promise(r => setTimeout(r, 800));
+    fs.rmSync(rec.profile, { recursive: true, force: true });
+    log.push('已删除测试配置 ' + rec.profile);
+  }
+  if (rec.enabledFile && fs.existsSync(rec.enabledFile)) {
+    const enabled = JSON.parse(fs.readFileSync(rec.enabledFile, 'utf8'));
+    if (!Array.isArray(enabled)) throw new Error('无法读取 Obsidian 的 community-plugins.json 插件列表');
+    if (enabled.includes(rec.id)) fs.writeFileSync(rec.enabledFile, JSON.stringify(enabled.filter(id => id !== rec.id), null, 2));
+    log.push('已从 community-plugins.json 移除');
+  }
   for (const p of rec.paths || []) { fs.rmSync(p, { recursive: true, force: true }); log.push('已删除 ' + p); }
-  if (rec.enabledFile) { try { const en = JSON.parse(fs.readFileSync(rec.enabledFile, 'utf8')).filter(x => x !== rec.id); fs.writeFileSync(rec.enabledFile, JSON.stringify(en, null, 2)); log.push('已从 community-plugins.json 移除'); } catch {} }
-  delete m.installs[hostKey]; L().saveMeta(name, m);
-  return { ok: true, log };
+  return log;
+}
+
+async function uninstall(name, hostKey) {
+  const installed = L().meta(name).installs;
+  if (!installed || !Object.hasOwn(installed, hostKey)) throw new Error('没有该宿主的安装记录');
+  claimOperation(name);
+  try {
+    const log = await cleanInstall(installed[hostKey]);
+    const latest = L().meta(name);
+    delete latest.installs[hostKey];
+    L().saveMeta(name, latest);
+    return { ok: true, log };
+  } finally { operations.delete(name); }
 }
 module.exports = { plan, installAndOpen, uninstall, manualSteps, INSTALLERS, run, launch };

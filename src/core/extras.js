@@ -70,14 +70,15 @@ function restoreFile(name, id, file) {
   const c = loadCp(name, id); L().snapshot(name, `恢复单个文件前自动保存（${file}）`);
   if (file in c.files) { L().writeFile(name, file, c.files[file]); return { ok: true, file, action: 'restored' }; }
   const p = path.resolve(L().pdir(name), file); if (!p.startsWith(L().pdir(name) + path.sep)) throw new Error('bad path');
-  if (fs.existsSync(p)) fs.rmSync(p); return { ok: true, file, action: 'removed' };
+  if (fs.existsSync(p)) { fs.rmSync(p); L().invalidateBuild(name); }
+  return { ok: true, file, action: 'removed' };
 }
 
 // —— 安装向导（业务语言）——
 function which(cmd) { const r = spawnSync(process.platform === 'win32' ? 'where' : 'which', [cmd], { encoding: 'utf8' }); return r.status === 0 ? r.stdout.split(/\r?\n/)[0].trim() : null; }
 function installGuide(name) {
-  const m = L().meta(name), a = registry.resolve(m.vendorId) || { name: m.vendorName, family: m.family };
-  if (!m.artifact) return { ready: false, host: a.name, steps: ['还没有安装包。请先点击「打包」生成安装文件。'] };
+  const m = L().projectState(name), a = registry.resolve(m.vendorId) || { name: m.vendorName, family: m.family };
+  if (!m.artifactReady) return { ready: false, family: a.family, host: a.name, steps: ['当前版本没有可用安装包。请先构建并打包。'] };
   const dir = L().pdir(name), file = path.join(dir, m.artifact.file), folder = path.dirname(file);
   const unpacked = path.join(dir, 'build');
   const fam = a.family; let steps, oneClick = null, title = `如何安装到 ${a.name}`, pathToCopy = file;
@@ -107,6 +108,7 @@ function reveal(p) {
 function revealArtifact(name) { const g = installGuide(name); if (!g.ready) throw new Error('还没有安装包'); return reveal(g.file); }
 function installVscode(name) {
   const g = installGuide(name); if (g.family !== 'vscode-ext') throw new Error('该项目不是 VS Code 扩展');
+  if (!g.ready) throw new Error(g.steps[0]);
   const code = which('code'); if (!code) return { ok: false, message: '本机未找到 code 命令，请按手动步骤安装。' };
   const r = spawnSync(code, ['--install-extension', g.file, '--force'], { encoding: 'utf8', timeout: 120000, shell: process.platform === 'win32' });
   return r.status === 0 ? { ok: true, message: '已安装到 VS Code，重新打开 VS Code 窗口即可使用。', log: r.stdout } : { ok: false, message: '安装失败：' + (r.stderr || r.stdout || r.error?.message || '').slice(0, 300) };

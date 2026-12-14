@@ -1,18 +1,20 @@
 // 端到端测试：针对 Electron 桌面应用 (开发态或打包后的可执行文件)
 const { test, expect, _electron } = require('@playwright/test');
-const fs = require('fs'), path = require('path'), os = require('os'), { execSync } = require('child_process');
+const fs = require('fs'), path = require('path'), os = require('os'), { execFileSync } = require('child_process');
 const WS = fs.mkdtempSync(path.join(os.tmpdir(), 'pide-ws-')), DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'pide-data-'));
 let app, page;
 const FAKE = require('./fixtures/fakehosts')();
 test.beforeAll(async () => {
   const exe = process.env.PLUGIN_IDE_EXE;
-  app = await _electron.launch({ ...(exe ? { executablePath: path.resolve(exe), args: ['--no-sandbox'] } : { args: ['--no-sandbox', '.'] }), env: { ...process.env, ...FAKE.env, PLUGIN_IDE_WORKSPACE: WS, PLUGIN_IDE_DATA: DATA, PLUGIN_IDE_LLM_PROVIDER: 'mock' } });
+  app = await _electron.launch({ ...(exe ? { executablePath: path.resolve(exe), args: ['--no-sandbox'] } : { args: ['--no-sandbox', '.'] }), env: { ...process.env, ...FAKE.env, PLUGIN_IDE_WORKSPACE: WS, PLUGIN_IDE_DATA: DATA, PLUGIN_IDE_LLM_PROVIDER: 'mock', PLUGIN_IDE_NO_TOOLCHAIN: '1' } });
   app.process().stderr.on('data', d => process.stderr.write('[electron] ' + d)); page = await app.firstWindow();
   await expect(page.locator('#log')).toContainText('[ready]', { timeout: 60000 });
 });
 test.afterAll(async () => { const pid = app?.process().pid; await Promise.race([app?.evaluate(({ app }) => app.quit()).catch(() => {}), new Promise(r => setTimeout(r, 5000))]); await new Promise(r => setTimeout(r, 1500)); try { process.kill(pid, 'SIGKILL'); } catch {} });
 
-const unzipList = f => execSync(`unzip -l "${f}"`).toString();
+const unzipList = f => execFileSync(process.platform === 'win32' ? 'python' : 'python3', [
+  '-c', 'import sys, zipfile; print("\\n".join(zipfile.ZipFile(sys.argv[1]).namelist()))', f,
+], { encoding: 'utf8' });
 
 async function ensureChatOpen() {
   const open = await page.evaluate(() => document.body.dataset.chat === 'open');
@@ -59,8 +61,9 @@ test('应用启动：内嵌 IDE + 500+ 厂商目录', async () => {
   await expect(page.locator('#nav [data-view=projects] .codicon-folder-library')).toBeVisible();
   await expect(page.locator('#activity')).toHaveCount(0);
   await expect(page.locator('#statusbar')).toHaveCount(0);
-  // 内嵌 IDE 依赖 vendor/openvscode-server 完整包；缺失时状态为「未启用」，不应阻断主流程
-  await expect(page.locator('#sb-ide')).toContainText(/已就绪|未启用/);
+  // Windows 分发包必须包含可启动的内嵌 IDE，源码运行仍允许编辑器缺失。
+  const requireIde = process.platform === 'win32' && process.env.PLUGIN_IDE_EXE;
+  await expect(page.locator('#sb-ide')).toContainText(requireIde ? '已就绪' : /已就绪|未启用/);
   // 代码编辑器只是项目内的「代码」子页，默认不作为主界面
   await expect(page.locator('#ide-frame')).toBeHidden();
 });
@@ -203,10 +206,17 @@ test('AI-first：描述 → 识别 Chrome → 编辑方案 → 生成/构建/校
   await page.click('#btn-iterate');
   await expect(page.locator('#agent-steps li').first()).toContainText('AI 迭代', { timeout: 30000 });
   await expect(page.locator('#run-status')).toHaveText(/完成/, { timeout: 30000 });
+  // Switching the current project does not change which project the home result delivers.
+  await page.evaluate(async () => {
+    await api('/projects', { method: 'POST', body: { vendorId: 'chrome', name: 'other-home-project' } });
+    await openProject('other-home-project');
+  });
+  await page.click('#act-home');
   // 打包发布
   await page.click('#btn-ship');
   await expect(page.locator('#flow-steps li[data-k=ship]')).toHaveClass(/done/, { timeout: 30000 });
   expect(fs.existsSync(path.join(dir, 'dist', 'publish-0.0.1.json'))).toBeTruthy();
+  expect(fs.existsSync(path.join(WS, 'other-home-project', 'dist'))).toBeFalsy();
 });
 
 test('AI-first：未知宿主自动扩展适配器 + 构建失败自动修复循环', async () => {
@@ -257,13 +267,76 @@ test('软件化外壳：主题切换、发布中心、活动记录抽屉', async
   await page.click('#btn-theme');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   await page.click('#nav [data-view=publish]');
-  await expect(page.locator('#publish-table tbody tr[data-n=ai-first-md]')).toContainText('可发布');
+  await expect(page.locator('#publish-table tbody tr[data-n=ai-first-md]')).toContainText('发布清单已生成');
   await page.click('#btn-log');
   await expect(page.locator('#panel')).toHaveClass(/open/);
   await expect(page.locator('#log')).toBeVisible();
   await page.click('#btn-log-close');
   await page.click('#nav [data-view=settings]');
   await expect(page.locator('#s-provider')).toBeVisible();
+});
+
+test('交付流程报告失败、重用当前构建，并在外部编辑后停用旧安装包', async () => {
+  const name = 'delivery-retry';
+  const dir = path.join(WS, name), file = path.join(dir, 'background.js');
+  await page.evaluate(async name => {
+    await api('/projects', { method: 'POST', body: { vendorId: 'chrome', name } });
+  }, name);
+  const original = fs.readFileSync(file, 'utf8');
+  fs.writeFileSync(file, 'function (( {');
+  await page.click('#nav [data-view=publish]');
+  const row = page.locator(`#publish-table tr[data-n=${name}]`);
+  await row.locator('.pub-ship').click();
+  await expect(page.locator('#publish-feedback')).toContainText('构建失败');
+  await expect(row).toContainText('构建失败');
+  expect(fs.existsSync(path.join(dir, 'dist'))).toBeFalsy();
+
+  await page.click('#nav [data-view=projects]');
+  await page.fill('#proj-search', 'unmatched');
+  await expect(page.locator('#proj-no-results')).toBeVisible();
+  await page.click('#proj-reset');
+  await page.fill('#proj-search', name);
+  await page.selectOption('#proj-filter', 'failed');
+  const card = page.locator(`#proj-list li[data-n=${name}]`);
+  await expect(card).toContainText('构建失败');
+  await card.press('Enter');
+  await expect(page.locator('#project-next')).toContainText('构建当前源文件');
+  await expect(page.locator('#pipe-buttons [data-stage=package]')).toBeDisabled();
+  fs.writeFileSync(file, original);
+  await page.click('#pipe-buttons [data-stage=build]');
+  await expectStage('ok', 'build');
+  const readMeta = () => JSON.parse(fs.readFileSync(path.join(dir, '.pluginide.json'), 'utf8'));
+  const countBuilds = () => readMeta().history.filter(entry => entry.stage === 'build').length;
+  const builds = countBuilds();
+  await page.click('#nav [data-view=publish]');
+  await row.locator('.pub-ship').click();
+  await expect(page.locator('#publish-feedback')).toContainText('本地发布演练清单已就绪');
+  await expect(row).toContainText('发布清单已生成');
+  expect(countBuilds()).toBe(builds);
+  expect(fs.existsSync(path.join(dir, 'dist', 'publish-0.0.1.json'))).toBeTruthy();
+
+  await row.locator('.pub-open').click();
+  const artifactPath = path.join(dir, readMeta().artifact.file);
+  await expect(page.locator('#pd-install')).toBeVisible();
+  // Model a save from the embedded editor, which bypasses the Workbench API.
+  await page.click('#tabs [data-tab=code]');
+  fs.appendFileSync(file, '\n// edited outside the Workbench\n');
+  await page.click('#tabs [data-tab=overview]');
+  await expect(page.locator('#pd-artifacts')).toContainText('请重新打包');
+  await expect(page.locator('#pipe-buttons [data-stage=publish]')).toBeDisabled();
+  await expect(page.locator('#pd-install')).toBeHidden();
+  expect(fs.existsSync(artifactPath)).toBeTruthy();
+  expect(await page.evaluate(name => api(`/projects/${name}/publish`, { method: 'POST', body: { dryRun: true } }), name))
+    .toMatchObject({ ok: false });
+
+  // A missing package must also prevent release, even with matching source files.
+  fs.writeFileSync(file, original);
+  fs.rmSync(artifactPath);
+  expect(await page.evaluate(name => api(`/projects/${name}/install-guide`), name)).toMatchObject({ ready: false });
+  expect(await page.evaluate(name => api(`/projects/${name}`), name)).toMatchObject({ artifactReady: false });
+  await page.click('#nav [data-view=projects]');
+  await page.selectOption('#proj-filter', '');
+  await page.fill('#proj-search', '');
 });
 
 test('代码子页：按需加载内嵌编辑器（带加载占位）', async () => {
@@ -289,6 +362,7 @@ test('代码子页：按需加载内嵌编辑器（带加载占位）', async ()
       await expect(page.frameLocator('#ide-frame').locator('.monaco-workbench')).toBeVisible({ timeout: 30000 });
     } catch {
       await page.click('#btn-ide-retry');
+      await expect(page.frameLocator('#ide-frame').locator('.monaco-workbench')).toBeVisible({ timeout: 30000 });
     }
     await expect(page.locator('#ide-frame')).toHaveAttribute('src', /folder=/);
   } else {
@@ -399,18 +473,55 @@ test('v1.3：环境检测页列出本机软件（假安装 VS Code / Blender）+
   await page.click('#vendor-list li[data-id=blender]'); await expect(page.locator('#vendor-detail .vd-host')).toContainText('本机已安装');
 });
 
-test('v1.3：一键安装并打开测试（VS Code，SSE 步骤）+ 卸载清理', async () => {
-  await page.evaluate(() => PluginIDE.openProject('e2e-vscode')); await page.click('#tabs [data-tab=overview]');
+test('v1.3：安装到兼容宿主，卸载失败保留记录并可重试', async () => {
+  const name = 'e2e-host-vscode';
+  const built = await page.evaluate(async name => {
+    await api('/projects', { method: 'POST', body: { name, vendorId: 'visual-studio-code' } });
+    const result = await api(`/projects/${name}/build`, { method: 'POST' });
+    if (result.ok) await api(`/projects/${name}/package`, { method: 'POST' });
+    return result;
+  }, name);
+  expect(built.ok, JSON.stringify(built)).toBe(true);
+  const projectDir = path.join(WS, name);
+  const metaPath = path.join(projectDir, '.pluginide.json');
+  const readMeta = () => JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+  const rejectedJob = await page.evaluate(name => api(`/projects/${name}/host-install`, { method: 'POST', body: { host: 'blender' } }), name);
+  await expect.poll(() => page.evaluate(id => api('/agent/jobs/' + id), rejectedJob.jobId))
+    .toMatchObject({ status: 'done', result: { ok: false, reason: expect.stringContaining('不兼容') } });
+
+  await page.evaluate(name => PluginIDE.openProject(name), name); await page.click('#tabs [data-tab=overview]');
   const box = page.locator('#pd-hostinstall');
   await expect(box).toContainText('本机已安装', { timeout: 15000 }); await expect(box).toContainText('Visual Studio Code');
   await box.locator('.hi-go').click();
   await expect(box.locator('.hi-result')).toContainText('已安装到 Visual Studio Code', { timeout: 30000 });
   await expect(box.locator('.hi-steps li.st-ok')).toHaveCount(3);
-  await expect.poll(() => FAKE.calls()).toMatch(/code --install-extension .*e2e-vscode-0\.0\.1\.vsix/);
+  await expect.poll(() => FAKE.calls()).toMatch(/code --install-extension .*e2e-host-vscode-0\.0\.1\.vsix/);
   await expect.poll(() => FAKE.calls()).toMatch(/code --new-window/);
+  const installed = readMeta();
+  const cli = installed.installs.vscode.cli;
+  const windows = process.platform === 'win32';
+  const failingCli = path.join(FAKE.root, windows ? 'fail-uninstall.cmd' : 'fail-uninstall');
+  fs.writeFileSync(failingCli, windows ? '@echo off\r\necho Extension in use 1>&2\r\nexit /b 9\r\n'
+    : '#!/bin/sh\necho "Extension in use" >&2\nexit 9\n', { mode: 0o755 });
+  installed.installs.vscode.cli = failingCli;
+  fs.writeFileSync(metaPath, JSON.stringify(installed));
+  fs.appendFileSync(path.join(projectDir, 'extension.js'), '\n// unbuilt edit\n');
+  await page.evaluate(name => PluginIDE.openProject(name), name);
+  await expect(box.locator('.hi-go')).toBeDisabled();
+  await expect(box.locator('.hi-manual')).toHaveCount(0);
+  await expect(box.locator('.hi-installed')).toContainText('v0.0.1');
+  await box.locator('.hi-un[data-k=vscode]').click();
+  await expect(box.locator('.hi-result')).toContainText('卸载失败，可以重试');
+  await expect(box.locator('.hi-result')).toContainText('Extension in use');
+  const pending = readMeta();
+  expect(pending.installs.vscode.cli).toBe(failingCli);
+  pending.installs.vscode.cli = cli;
+  fs.writeFileSync(metaPath, JSON.stringify(pending));
   await box.locator('.hi-un[data-k=vscode]').click();
   await expect(box.locator('.hi-result')).toContainText('已卸载', { timeout: 15000 });
-  await expect.poll(() => FAKE.calls()).toMatch(/--uninstall-extension .*e2e-vscode/);
+  await expect(box.locator('.hi-un')).toHaveCount(0);
+  expect(readMeta().installs.vscode).toBeUndefined();
+  await expect.poll(() => FAKE.calls()).toMatch(/--uninstall-extension .*e2e-host-vscode/);
 });
 
 test('v1.3：未安装的宿主给出通俗手动步骤（Excel 在 Linux 上不存在）', async () => {

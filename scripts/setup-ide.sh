@@ -2,12 +2,13 @@
 # 下载并品牌化内嵌代码编辑器：
 #   Linux/macOS → OpenVSCode Server
 #   Windows     → code-server（OpenVSCode Server 无官方 Windows 构建）
-# 设置 PLUGIN_IDE_SETUP_TARGET=win|linux|all（默认按本机平台）；Windows 打包时从 Linux 交叉编译请用 all 或 win。
+# 可传 win|linux|all 或设置 PLUGIN_IDE_SETUP_TARGET（默认按本机平台）。
 set -euo pipefail
 cd "$(dirname "$0")/.."
 OVS_VERSION=${OVS_VERSION:-v1.94.2}
 CS_VERSION=${CS_VERSION:-4.141.0}
-TARGET=${PLUGIN_IDE_SETUP_TARGET:-}
+NODE_BIN=${PLUGIN_IDE_SETUP_NODE:-node}
+TARGET=${1:-${PLUGIN_IDE_SETUP_TARGET:-}}
 if [ -z "$TARGET" ]; then
   case "$(uname -s)" in
     MINGW*|MSYS*|CYGWIN*|Windows_NT) TARGET=win ;;
@@ -16,7 +17,7 @@ if [ -z "$TARGET" ]; then
 fi
 
 brand_ovs() {
-  node -e "
+  "$NODE_BIN" -e "
     const f='vendor/openvscode-server/product.json', fs=require('fs');
     const j=JSON.parse(fs.readFileSync(f,'utf8'));
     Object.assign(j,{nameShort:'PluginWorkbench',nameLong:'插件工坊 · PluginWorkbench',applicationName:'plugin-workbench'});
@@ -46,44 +47,39 @@ setup_linux() {
   echo "[setup] OpenVSCode Server ready (integrity OK)"
 }
 
+complete_code_server() {
+  [ -f "$1/lib/node.exe" ] && [ -f "$1/out/node/entry.js" ] && [ -f "$1/lib/vscode/product.json" ]
+}
+
 setup_win() {
-  if [ -f vendor/code-server/bin/code-server.cmd ] || [ -f vendor/code-server/node_modules/.bin/code-server.cmd ] || [ -f vendor/code-server/code-server.cmd ]; then
-    # normalize layout after extract
-    :
-  fi
-  if [ -x vendor/code-server/bin/code-server ] || [ -f vendor/code-server/bin/code-server.cmd ] || [ -f vendor/code-server/lib/node.exe ]; then
+  local dest="vendor/code-server"
+  if complete_code_server "$dest"; then
     echo "[setup] code-server (Windows) already present"
-    # still copy bridge extension if any
-    mkdir -p vendor/code-server/extensions
-    rm -rf vendor/code-server/extensions/plugin-ide-bridge
-    cp -r extensions/plugin-ide-bridge vendor/code-server/extensions/ 2>/dev/null || true
-    return
+  else
+    local archive="code-server-$CS_VERSION-windows-amd64"
+    local tmp="vendor/.cs-win-tmp"
+    rm -rf "$tmp"
+    mkdir -p "$tmp"
+    echo "[setup] downloading code-server $CS_VERSION (windows-amd64)…"
+    curl -fsSL "https://github.com/coder/code-server/releases/download/v$CS_VERSION/$archive.tar.gz" \
+      | tar xz -C "$tmp"
+    if ! complete_code_server "$tmp/$archive"; then
+      echo "[setup] ERROR: code-server integrity check failed" >&2
+      exit 2
+    fi
+    rm -rf "$dest"
+    mv "$tmp/$archive" "$dest"
+    rm -rf "$tmp"
   fi
-  mkdir -p vendor
-  local tmp="vendor/.cs-win-tmp"
-  rm -rf "$tmp" vendor/code-server
-  mkdir -p "$tmp"
-  echo "[setup] downloading code-server $CS_VERSION (windows-amd64)…"
-  curl -fsSL "https://github.com/coder/code-server/releases/download/v$CS_VERSION/code-server-$CS_VERSION-windows-amd64.tar.gz" \
-    | tar xz -C "$tmp"
-  # tarball contains a single top-level dir
-  local top
-  top=$(find "$tmp" -mindepth 1 -maxdepth 1 -type d | head -1)
-  mv "$top" vendor/code-server
-  rm -rf "$tmp"
-  mkdir -p vendor/code-server/extensions
-  cp -r extensions/plugin-ide-bridge vendor/code-server/extensions/
-  # brand: write a tiny product overlay note (code-server uses its own product.json)
-  if [ -f vendor/code-server/lib/vscode/product.json ]; then
-    node -e "
-      const f='vendor/code-server/lib/vscode/product.json', fs=require('fs');
-      try {
-        const j=JSON.parse(fs.readFileSync(f,'utf8'));
-        Object.assign(j,{nameShort:'PluginWorkbench',nameLong:'插件工坊 · PluginWorkbench',applicationName:'plugin-workbench'});
-        fs.writeFileSync(f, JSON.stringify(j,null,1));
-      } catch(e) { console.warn(e.message); }
-    " || true
-  fi
+  mkdir -p "$dest/extensions"
+  rm -rf "$dest/extensions/plugin-ide-bridge"
+  cp -r extensions/plugin-ide-bridge "$dest/extensions/"
+  "$NODE_BIN" -e "
+    const f='vendor/code-server/lib/vscode/product.json', fs=require('fs');
+    const j=JSON.parse(fs.readFileSync(f,'utf8'));
+    Object.assign(j,{nameShort:'PluginWorkbench',nameLong:'插件工坊 · PluginWorkbench',applicationName:'plugin-workbench'});
+    fs.writeFileSync(f, JSON.stringify(j,null,1));
+  "
   echo "[setup] code-server (Windows) ready"
 }
 
