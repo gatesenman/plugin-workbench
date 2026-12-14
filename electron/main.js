@@ -1,7 +1,9 @@
 // Electron 桌面外壳：启动后端 + 内嵌代码编辑器，加载宿主 UI
-const { app, BrowserWindow, Menu, shell, ipcMain, nativeImage } = require('electron');
+const { app, BrowserWindow, Menu, dialog, shell, ipcMain, nativeImage } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const { createUpdateActions } = require('./gatesenmanUpdateBridge.cjs');
+const { productName } = require('../package.json');
 
 const APP_ROOT = app.isPackaged ? path.join(process.resourcesPath, 'app') : path.join(__dirname, '..');
 process.env.PLUGIN_IDE_NODE = process.execPath;
@@ -62,9 +64,24 @@ app.whenReady().then(async () => {
     else if (a === 'close') win.close();
   });
   win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' }; });
+
+  const updates = createUpdateActions({ app, dialog, shell, productName, owner: 'gatesenman', repo: 'plugin-workbench' });
+  ipcMain.handle('app:check-update', (event) => {
+    const frame = event.senderFrame;
+    if (!handle || !frame || event.sender !== win.webContents || frame !== win.webContents.mainFrame ||
+        new URL(frame.url).origin !== `http://127.0.0.1:${handle.port}`) {
+      throw new Error('更新操作只能从应用设置发起');
+    }
+    return updates.check(win);
+  });
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: '文件', submenu: [{ role: 'reload', label: '重新加载' }, { role: 'toggleDevTools', label: '开发者工具' }, { role: 'quit', label: '退出' }] },
-    { label: '帮助', submenu: [{ label: '关于插件工坊', click: () => shell.openExternal('https://github.com/coder/code-server') }] },
+    { label: '帮助', submenu: [
+      { label: '检查更新…', click: () => updates.check(win) },
+      { label: '关于插件工坊', click: () => updates.about(win) },
+      { type: 'separator' },
+      { label: '打开 GitHub Release', click: () => updates.openReleases() },
+    ] },
   ]));
 
   win.once('ready-to-show', () => win.show());
@@ -81,23 +98,3 @@ app.whenReady().then(async () => {
 });
 app.on('before-quit', () => { if (handle) handle.close(); });
 app.on('window-all-closed', () => app.quit());
-
-/* gatesenman: version-check + online-update + copyright */
-try {
-  const __gsu = require("./gatesenmanUpdateBridge.cjs");
-  const __electron = require('electron');
-  const __pkg = require("../package.json");
-  __gsu.registerGatesenmanUpdates({
-    app: __electron.app,
-    Menu: __electron.Menu,
-    dialog: __electron.dialog,
-    shell: __electron.shell,
-    ipcMain: __electron.ipcMain,
-    owner: 'gatesenman',
-    repo: "plugin-workbench",
-    productName: __pkg.productName || __pkg.name || "plugin-workbench",
-  });
-} catch (e) {
-  console.warn('[gatesenman-update] bridge failed', e);
-}
-
