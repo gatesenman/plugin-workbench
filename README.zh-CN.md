@@ -70,6 +70,8 @@ npm install
 
 ### Windows x64 发布验证
 
+提交到 `main` 或向它发起 PR 时，GitHub Actions 会运行 Windows 单元测试和源码版 Electron 回归。试用打包后的应用时，可按下文验证安装包和内嵌编辑器。
+
 在安装了 Node.js、Git for Windows 和 Python 3（`python` 可从 PATH 执行）的 Windows x64 环境中运行以下命令。构建和 IDE 下载需要联网。
 
 ```powershell
