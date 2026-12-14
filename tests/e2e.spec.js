@@ -1,18 +1,20 @@
 // 端到端测试：针对 Electron 桌面应用 (开发态或打包后的可执行文件)
 const { test, expect, _electron } = require('@playwright/test');
-const fs = require('fs'), path = require('path'), os = require('os'), { execSync } = require('child_process');
+const fs = require('fs'), path = require('path'), os = require('os'), { execFileSync } = require('child_process');
 const WS = fs.mkdtempSync(path.join(os.tmpdir(), 'pide-ws-')), DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'pide-data-'));
 let app, page;
 const FAKE = require('./fixtures/fakehosts')();
 test.beforeAll(async () => {
   const exe = process.env.PLUGIN_IDE_EXE;
-  app = await _electron.launch({ ...(exe ? { executablePath: path.resolve(exe), args: ['--no-sandbox'] } : { args: ['--no-sandbox', '.'] }), env: { ...process.env, ...FAKE.env, PLUGIN_IDE_WORKSPACE: WS, PLUGIN_IDE_DATA: DATA, PLUGIN_IDE_LLM_PROVIDER: 'mock' } });
+  app = await _electron.launch({ ...(exe ? { executablePath: path.resolve(exe), args: ['--no-sandbox'] } : { args: ['--no-sandbox', '.'] }), env: { ...process.env, ...FAKE.env, PLUGIN_IDE_WORKSPACE: WS, PLUGIN_IDE_DATA: DATA, PLUGIN_IDE_LLM_PROVIDER: 'mock', PLUGIN_IDE_NO_TOOLCHAIN: '1' } });
   app.process().stderr.on('data', d => process.stderr.write('[electron] ' + d)); page = await app.firstWindow();
   await expect(page.locator('#log')).toContainText('[ready]', { timeout: 60000 });
 });
 test.afterAll(async () => { const pid = app?.process().pid; await Promise.race([app?.evaluate(({ app }) => app.quit()).catch(() => {}), new Promise(r => setTimeout(r, 5000))]); await new Promise(r => setTimeout(r, 1500)); try { process.kill(pid, 'SIGKILL'); } catch {} });
 
-const unzipList = f => execSync(`unzip -l "${f}"`).toString();
+const unzipList = f => execFileSync(process.platform === 'win32' ? 'python' : 'python3', [
+  '-c', 'import sys, zipfile; print("\\n".join(zipfile.ZipFile(sys.argv[1]).namelist()))', f,
+], { encoding: 'utf8' });
 
 async function ensureChatOpen() {
   const open = await page.evaluate(() => document.body.dataset.chat === 'open');
@@ -59,8 +61,9 @@ test('应用启动：内嵌 IDE + 500+ 厂商目录', async () => {
   await expect(page.locator('#nav [data-view=projects] .codicon-folder-library')).toBeVisible();
   await expect(page.locator('#activity')).toHaveCount(0);
   await expect(page.locator('#statusbar')).toHaveCount(0);
-  // 内嵌 IDE 依赖 vendor/openvscode-server 完整包；缺失时状态为「未启用」，不应阻断主流程
-  await expect(page.locator('#sb-ide')).toContainText(/已就绪|未启用/);
+  // Windows 分发包必须包含可启动的内嵌 IDE，源码运行仍允许编辑器缺失。
+  const requireIde = process.platform === 'win32' && process.env.PLUGIN_IDE_EXE;
+  await expect(page.locator('#sb-ide')).toContainText(requireIde ? '已就绪' : /已就绪|未启用/);
   // 代码编辑器只是项目内的「代码」子页，默认不作为主界面
   await expect(page.locator('#ide-frame')).toBeHidden();
 });
@@ -359,6 +362,7 @@ test('代码子页：按需加载内嵌编辑器（带加载占位）', async ()
       await expect(page.frameLocator('#ide-frame').locator('.monaco-workbench')).toBeVisible({ timeout: 30000 });
     } catch {
       await page.click('#btn-ide-retry');
+      await expect(page.frameLocator('#ide-frame').locator('.monaco-workbench')).toBeVisible({ timeout: 30000 });
     }
     await expect(page.locator('#ide-frame')).toHaveAttribute('src', /folder=/);
   } else {
