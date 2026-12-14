@@ -1,5 +1,6 @@
 // v1.3 环境检测 + 一键安装：Windows 注册表解析（模拟）、Linux 假安装检测、各家族安装/卸载
 const assert = require('assert'), os = require('os'), fs = require('fs'), path = require('path');
+const { setTimeout: delay } = require('node:timers/promises');
 process.env.PLUGIN_IDE_WORKSPACE = fs.mkdtempSync(path.join(os.tmpdir(), 'pw-h-')); process.env.PLUGIN_IDE_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'pw-hd-'));
 const fake = require('./fixtures/fakehosts')(); Object.assign(process.env, fake.env);
 const H = require('../src/core/hosts'), HI = require('../src/core/hostinstall'), L = require('../src/core/lifecycle'), A = require('../src/core/agent');
@@ -48,8 +49,11 @@ HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\chr
   // 4) 安装并打开：VS Code
   const mkProj = async (v, n) => { L.create({ vendorId: v, name: n }); assert.ok(L.build(n).ok); await L.pack(n); };
   await mkProj('visual-studio-code', 'hv'); let j = await waitJob(HI.installAndOpen('hv').jobId);
-  assert.strictEqual(j.status, 'done'); assert.ok(j.result.ok, JSON.stringify(j)); await new Promise(r => setTimeout(r, 300));
-  assert.ok(/code --install-extension .*hv-0\.0\.1\.vsix --force/.test(fake.calls()), fake.calls()); assert.ok(/code --new-window/.test(fake.calls()));
+  assert.strictEqual(j.status, 'done'); assert.ok(j.result.ok, JSON.stringify(j));
+  assert.match(fake.calls(), /code --install-extension .*hv-0\.0\.1\.vsix --force/);
+  const launchDeadline = Date.now() + 10000;
+  while (!/code --new-window/.test(fake.calls()) && Date.now() < launchDeadline) await delay(100);
+  assert.match(fake.calls(), /code --new-window/);
   assert.ok(L.meta('hv').installs.vscode.extId.endsWith('.hv'));
   const cleanup = HI.uninstall('hv', 'vscode');
   assert.throws(() => HI.installAndOpen('hv'), /任务正在运行/);

@@ -161,7 +161,12 @@ test('AI 调试一键修复', async () => {
   await page.fill('#new-desc', 'fix test');
   await page.click('#btn-create');
   await expect(page.locator('#log')).toContainText('[init] 已创建 e2e-ai-fix');
-  await page.click('#tabs [data-tab=files]'); await page.click('#file-list li[data-f="popup.js"]');
+  await expect(page.locator('#pd-title')).toHaveText('e2e-ai-fix');
+  await page.click('#tabs [data-tab=files]');
+  await expect(page.locator('#qe-path')).toHaveText('未打开文件');
+  await expect(page.locator('#quick-editor')).toHaveValue('');
+  await expect(page.locator('#btn-save')).toBeDisabled();
+  await page.click('#file-list li[data-f="popup.js"]');
   await expect(page.locator('#qe-path')).toHaveText('popup.js');
   await page.fill('#quick-editor', 'function (( {');
   await saveEditor('e2e-ai-fix', 'popup.js');
@@ -176,11 +181,11 @@ test('AI 调试一键修复', async () => {
 });
 
 test('AI 聊天上下文与动作', async () => {
+  const name = 'e2e-chat-context';
+  await page.evaluate(name => api('/projects', { method: 'POST', body: { name, vendorId: 'visual-studio-code' } }), name);
   await page.click('#nav [data-view=projects]');
-  // 使用已有项目或新建
-  const has = await page.locator('#proj-list li[data-n=e2e-ai-multi]').count();
-  if (has) await page.click('#proj-list li[data-n=e2e-ai-multi]');
-  else if (await page.locator('#proj-list li').count()) await page.click('#proj-list li').first();
+  await page.locator(`#proj-list li[data-n=${name}]`).click();
+  await expect(page.locator('#pd-title')).toHaveText(name);
   await ensureChatOpen();
   await page.fill('#chat-in', '请运行构建');
   await page.click('#btn-chat');

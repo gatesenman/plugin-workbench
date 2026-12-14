@@ -4,7 +4,7 @@
 
 Bancada assistida por agentes para construir e publicar plugins
 
-**1.3.0** · Uma bancada para o desenvolvimento de extensões: avance da intenção e do plano até ao código gerado e à publicação, com agentes a ajudar a construir extensões de navegador, editor e outras.
+**1.3.1** · Uma bancada para o desenvolvimento de extensões: avance da intenção e do plano até ao código gerado e à publicação, com agentes a ajudar a construir extensões de navegador, editor e outras.
 
 *Início / Home*
 

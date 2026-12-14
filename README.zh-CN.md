@@ -4,7 +4,7 @@
 
 PluginWorkbench — 用智能体辅助开发与发布插件
 
-**1.3.0** · 插件研发工作台：从意图、计划、生成代码到发布，用智能体辅助开发浏览器、编辑器和其他平台插件。
+**1.3.1** · 插件研发工作台：从意图、计划、生成代码到发布，用智能体辅助开发浏览器、编辑器和其他平台插件。
 
 *首页 / Home*
 
@@ -72,7 +72,7 @@ npm install
 
 提交到 `main` 或向它发起 PR 时，GitHub Actions 会运行 Windows 单元测试和源码版 Electron 回归。试用打包后的应用时，可按下文验证安装包和内嵌编辑器。
 
-在安装了 Node.js、Git for Windows 和 Python 3（`python` 可从 PATH 执行）的 Windows x64 环境中运行以下命令。构建和 IDE 下载需要联网。
+在安装了 Node.js 22.12 或更新版本、Git for Windows 和 Python 3（`python` 可从 PATH 执行）的 Windows x64 环境中运行以下命令。构建和 IDE 下载需要联网。
 
 ```powershell
 npm ci
