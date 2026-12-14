@@ -257,9 +257,9 @@
               <div class="card editor-card">
                 <div class="input-row">
                   <span id="qe-path" class="path-label">未打开文件</span>
-                  <button type="button" id="btn-save" class="btn btn-primary btn-sm"><i class="codicon codicon-save"></i> 保存</button>
+                  <button type="button" id="btn-save" class="btn btn-primary btn-sm" disabled><i class="codicon codicon-save"></i> 保存</button>
                 </div>
-                <textarea id="quick-editor" class="code-editor" spellcheck="false" placeholder="从左侧选择文件进行编辑"></textarea>
+                <textarea id="quick-editor" class="code-editor" spellcheck="false" readonly placeholder="从左侧选择文件进行编辑"></textarea>
                 <div class="input-row">
                   <input id="ai-dev-prompt" class="input" placeholder="对当前文件描述改动，例如「添加一个计数功能」">
                   <button type="button" id="btn-ai-dev" class="btn btn-secondary"><i class="codicon codicon-sparkle"></i> AI 修改</button>

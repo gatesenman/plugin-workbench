@@ -8,6 +8,7 @@ const api = async (u, o = {}) => {
 const icon = (name, extra = '') => `<i class="codicon codicon-${name}${extra ? ' ' + extra : ''}" aria-hidden="true"></i>`;
 const escapeHtml = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const S = { proj: null, file: null, info: null, vendors: [], chat: [], pendingFiles: null, lastFixes: [], meta: null, running: null };
+let fileLoad;
 const log = t => {
   const el = $('#log'); const ts = new Date().toLocaleTimeString('zh-CN', { hour12: false });
   el.textContent += t.split('\n').map((l, i) => (i ? '          ' : ts + '  ') + l).join('\n') + '\n'; el.scrollTop = 1e9;
@@ -279,6 +280,11 @@ $('#proj-reset').onclick = () => {
 };
 
 async function openProject(n, opts = {}) {
+  if (S.proj !== n) {
+    fileLoad?.abort();
+    resetFileEditor();
+    $('#file-list').replaceChildren();
+  }
   S.proj = n;
   const p = await api('/projects/' + n);
   if (S.proj !== n) return;
@@ -350,12 +356,35 @@ function renderStageActions(p) {
     : p.status === 'deprecated' ? '此项目已标记为弃用。' : hints[next] || '安装包与本地发布清单已就绪。';
 }
 
+function resetFileEditor(label = '未打开文件') {
+  S.file = null;
+  $('#quick-editor').value = '';
+  $('#quick-editor').readOnly = true;
+  $('#qe-path').textContent = label;
+  $('#btn-save').disabled = true;
+}
+
 async function openFile(f) {
-  S.file = f;
-  const { content } = await api(`/projects/${S.proj}/file?path=${encodeURIComponent(f)}`);
-  $('#quick-editor').value = content;
-  $('#qe-path').textContent = f;
-  tab('quick');
+  fileLoad?.abort();
+  const request = new AbortController();
+  fileLoad = request;
+  resetFileEditor('正在打开文件…');
+  try {
+    const { content } = await api(`/projects/${S.proj}/file?path=${encodeURIComponent(f)}`, { signal: request.signal });
+    if (request.signal.aborted) return;
+    S.file = f;
+    $('#quick-editor').value = content;
+    $('#quick-editor').readOnly = false;
+    $('#qe-path').textContent = f;
+    $('#btn-save').disabled = false;
+    tab('quick');
+  } catch (e) {
+    if (request.signal.aborted) return;
+    resetFileEditor();
+    log('[error] 无法打开文件。' + e.message);
+  } finally {
+    if (fileLoad === request) fileLoad = null;
+  }
 }
 
 $('#btn-save').onclick = async () => {
