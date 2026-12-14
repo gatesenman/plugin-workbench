@@ -4,7 +4,7 @@
 
 Agent-assisted workbench for building and publishing plugins
 
-**1.3.0** · A plugin development workbench: go from intent and plan through generated code to publish, with agents helping build browser, editor, and other plugins.
+**1.3.1** · A plugin development workbench: go from intent and plan through generated code to publish, with agents helping build browser, editor, and other plugins.
 
 *Home*
 

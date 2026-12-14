@@ -4,7 +4,7 @@
 
 Agentengestützte Werkbank zum Bauen und Veröffentlichen von Plugins
 
-**1.3.0** · Eine Werkbank für die Entwicklung von Erweiterungen: vom Vorsatz und Plan über erzeugten Code bis zur Veröffentlichung, wobei Agenten beim Bau von Browser-, Editor- und anderen Erweiterungen helfen.
+**1.3.1** · Eine Werkbank für die Entwicklung von Erweiterungen: vom Vorsatz und Plan über erzeugten Code bis zur Veröffentlichung, wobei Agenten beim Bau von Browser-, Editor- und anderen Erweiterungen helfen.
 
 *Startseite / Home*
 

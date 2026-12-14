@@ -1,7 +1,6 @@
 // 插件全生命周期：init -> AI dev -> build -> validate(AI debug) -> package -> publish -> version/deprecate
 const fs = require('fs'), path = require('path'), crypto = require('crypto'), { spawnSync } = require('child_process');
 const { pipeline } = require('node:stream/promises');
-const archiver = require('archiver');
 const registry = require('./registry'), templates = require('./templates'), llm = require('./llm'), ai = require('./ai'), toolchain = require('./toolchain');
 const META = '.pluginide.json', HIST = '.pluginide-history';
 const root = () => { const r = process.env.PLUGIN_IDE_WORKSPACE || path.join(require('os').homedir(), 'PluginIDE-Projects'); fs.mkdirSync(r, { recursive: true }); return r; };
@@ -334,7 +333,8 @@ async function aiChat(body, settings) {
 }
 
 async function zip(outFile, entries) {
-  const archive = archiver('zip', { zlib: { level: 9 } });
+  const { ZipArchive } = await import('archiver');
+  const archive = new ZipArchive({ zlib: { level: 9 } });
   archive.on('warning', error => archive.destroy(error));
   const output = pipeline(archive, fs.createWriteStream(outFile));
   for (const [name, entry] of entries) {

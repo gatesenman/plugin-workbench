@@ -4,7 +4,7 @@
 
 Banco de trabajo asistido por agentes para construir y publicar complementos
 
-**1.3.0** · Un banco de trabajo para el desarrollo de complementos: vaya de la intención y el plan al código generado y a la publicación, con agentes que ayudan a construir complementos de navegador, editor y otros.
+**1.3.1** · Un banco de trabajo para el desarrollo de complementos: vaya de la intención y el plan al código generado y a la publicación, con agentes que ayudan a construir complementos de navegador, editor y otros.
 
 *Inicio / Home*
 

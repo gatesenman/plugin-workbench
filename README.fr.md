@@ -4,7 +4,7 @@
 
 Banc de travail assisté par des agents pour construire et publier des plugins
 
-**1.3.0** · Un plan de travail pour le développement de greffons : partez de l'intention et du plan jusqu'au code généré et à la publication, des agents aidant à construire des greffons de navigateur, d'éditeur et d'autres.
+**1.3.1** · Un plan de travail pour le développement de greffons : partez de l'intention et du plan jusqu'au code généré et à la publication, des agents aidant à construire des greffons de navigateur, d'éditeur et d'autres.
 
 *Accueil / Home*
 
