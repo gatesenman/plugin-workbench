@@ -25,6 +25,16 @@ async function expectStage(state, name) {
   await expect(page.locator('#sb-stage')).toHaveAttribute('data-state', state, { timeout: 30000 });
   await expect(page.locator('#sb-stage .sb-label')).toHaveText(name);
 }
+async function saveEditor(name, file) {
+  const saved = page.waitForResponse(response => {
+    const request = response.request();
+    return request.method() === 'PUT' && new URL(response.url()).pathname === `/api/projects/${name}/file`
+      && request.postDataJSON()?.path === file;
+  });
+  await page.click('#btn-save');
+  const response = await saved;
+  expect(response.ok(), await response.text()).toBe(true);
+}
 async function lifecycle(vendorQuery, vendorId, name, fileToEdit, edit) {
   await page.click('#nav [data-view=projects]');
   await page.click('#btn-new'); await page.fill('#new-vendor', vendorId); await page.fill('#new-name', name); await page.fill('#new-desc', 'E2E ' + vendorQuery);
@@ -33,16 +43,24 @@ async function lifecycle(vendorQuery, vendorId, name, fileToEdit, edit) {
   // 编辑
   await page.click('#tabs [data-tab=files]'); await page.click(`#file-list li[data-f="${fileToEdit}"]`);
   await expect(page.locator('#qe-path')).toHaveText(fileToEdit);
-  const cur = await page.inputValue('#quick-editor'); await page.fill('#quick-editor', cur + edit); await page.click('#btn-save');
-  await expect(page.locator('#log')).toContainText(`[save] ${fileToEdit}`);
+  const cur = await page.inputValue('#quick-editor');
+  await page.fill('#quick-editor', cur + edit); await saveEditor(name, fileToEdit);
   // AI 开发
   await page.fill('#ai-dev-prompt', '添加一个计数功能'); await page.click('#btn-ai-dev');
-  await expect(page.locator('#quick-editor')).toHaveValue(/AI: 添加一个计数功能/); await page.click('#btn-save');
+  await expect(page.locator('#quick-editor')).toHaveValue(/AI: 添加一个计数功能/);
+  await saveEditor(name, fileToEdit);
   // 生命周期
   await page.click('#nav [data-view=project]');
   for (const st of ['build', 'validate', 'package', 'publish']) {
     await page.click(`#pipe-buttons [data-stage=${st}]`);
-    await expectStage('ok', st);
+    try {
+      await expectStage('ok', st);
+    } catch (error) {
+      await test.info().attach(`${name}-${st}-log`, {
+        body: await page.locator('#log').textContent(), contentType: 'text/plain',
+      });
+      throw error;
+    }
   }
   await expect(page.locator('#pipeline-bar .stage.ok')).toHaveCount(5);
   const dir = path.join(WS, name), m = JSON.parse(fs.readFileSync(path.join(dir, '.pluginide.json')));
@@ -97,15 +115,13 @@ test('AI 扩展新厂商 → 全流程 + 版本/弃用', async () => {
   expect(fs.existsSync(path.join(r.dir, 'DEPRECATED.md'))).toBeTruthy();
 });
 test('AI 调试：语法错误被构建拦截', async () => {
+  const name = 'e2e-chrome-dbg';
   await page.click('#nav [data-view=projects]');
-  let target = page.locator('#proj-list li[data-n=e2e-chrome]');
-  if (await target.count() === 0) {
-    await page.click('#btn-new'); await page.fill('#new-vendor', 'chrome'); await page.fill('#new-name', 'e2e-chrome-dbg'); await page.fill('#new-desc', 'dbg'); await page.click('#btn-create');
-    await expect(page.locator('#log')).toContainText('[init] 已创建 e2e-chrome-dbg');
-    target = page.locator('#proj-list li[data-n=e2e-chrome-dbg]');
-  }
-  await target.click();
-  await page.click('#tabs [data-tab=files]'); await page.click('#file-list li[data-f="popup.js"]'); await page.fill('#quick-editor', 'function (( {'); await page.click('#btn-save');
+  await page.click('#btn-new'); await page.fill('#new-vendor', 'chrome'); await page.fill('#new-name', name); await page.click('#btn-create');
+  await expect(page.locator('#pd-title')).toHaveText(name);
+  await page.click('#tabs [data-tab=files]'); await page.click('#file-list li[data-f="popup.js"]');
+  await expect(page.locator('#qe-path')).toHaveText('popup.js');
+  await page.fill('#quick-editor', 'function (( {'); await saveEditor(name, 'popup.js');
   await page.click('#nav [data-view=project]'); await page.click('#pipe-buttons [data-stage=build]');
   await expectStage('fail', 'build'); await expect(page.locator('#log')).toContainText('✗ popup.js');
   await page.click('#pipe-buttons [data-stage=validate]'); await expect(page.locator('#log')).toContainText('Mock AI 调试建议');
@@ -146,8 +162,9 @@ test('AI 调试一键修复', async () => {
   await page.click('#btn-create');
   await expect(page.locator('#log')).toContainText('[init] 已创建 e2e-ai-fix');
   await page.click('#tabs [data-tab=files]'); await page.click('#file-list li[data-f="popup.js"]');
+  await expect(page.locator('#qe-path')).toHaveText('popup.js');
   await page.fill('#quick-editor', 'function (( {');
-  await page.click('#btn-save');
+  await saveEditor('e2e-ai-fix', 'popup.js');
   await page.click('#nav [data-view=project]');
   await page.click('#pipe-buttons [data-stage=build]');
   await expectStage('fail', 'build');
@@ -524,8 +541,17 @@ test('v1.3：安装到兼容宿主，卸载失败保留记录并可重试', asyn
   await expect.poll(() => FAKE.calls()).toMatch(/--uninstall-extension .*e2e-host-vscode/);
 });
 
-test('v1.3：未安装的宿主给出通俗手动步骤（Excel 在 Linux 上不存在）', async () => {
-  await page.evaluate(() => PluginIDE.openProject('e2e-office')); await page.click('#tabs [data-tab=overview]');
+test('v1.3：未检测到 Excel 时显示手动安装步骤', async () => {
+  const name = 'e2e-host-excel';
+  const packaged = await page.evaluate(async name => {
+    await api('/projects', { method: 'POST', body: { name, vendorId: 'excel' } });
+    const built = await api(`/projects/${name}/build`, { method: 'POST' });
+    if (!built.ok) return built;
+    return api(`/projects/${name}/package`, { method: 'POST' });
+  }, name);
+  expect(packaged.ok, JSON.stringify(packaged)).toBe(true);
+  await page.evaluate(name => PluginIDE.openProject(name), name);
+  await page.click('#tabs [data-tab=overview]');
   const box = page.locator('#pd-hostinstall');
   await expect(box).toContainText('没有检测到', { timeout: 15000 });
   await expect(box.locator('.hi-go')).toBeDisabled();

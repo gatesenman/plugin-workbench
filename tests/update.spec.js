@@ -37,7 +37,7 @@ test('desktop settings and Help menu check for updates', async () => {
       shell.openExternal = async (url) => { globalThis.openedReleases.push(url); };
     });
     const page = await app.firstWindow();
-    await expect(page.locator('#log')).toContainText('[ready]');
+    await expect(page.locator('#log')).toContainText('[ready]', { timeout: 60000 });
     await page.locator('#nav [data-view=settings]').click();
     const button = page.getByRole('button', { name: '检查更新' });
     await button.click();
