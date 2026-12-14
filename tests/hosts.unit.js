@@ -51,7 +51,10 @@ HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\chr
   assert.strictEqual(j.status, 'done'); assert.ok(j.result.ok, JSON.stringify(j)); await new Promise(r => setTimeout(r, 300));
   assert.ok(/code --install-extension .*hv-0\.0\.1\.vsix --force/.test(fake.calls()), fake.calls()); assert.ok(/code --new-window/.test(fake.calls()));
   assert.ok(L.meta('hv').installs.vscode.extId.endsWith('.hv'));
-  const un = await HI.uninstall('hv', 'vscode'); assert.ok(un.ok); assert.ok(/--uninstall-extension/.test(fake.calls())); assert.ok(!L.meta('hv').installs.vscode);
+  const cleanup = HI.uninstall('hv', 'vscode');
+  assert.throws(() => HI.installAndOpen('hv'), /任务正在运行/);
+  await assert.rejects(HI.uninstall('hv', 'vscode'), /任务正在运行/);
+  const un = await cleanup; assert.ok(un.ok); assert.ok(/--uninstall-extension/.test(fake.calls())); assert.ok(!L.meta('hv').installs.vscode);
   // Blender 4.5 → extension install-file
   await mkProj('blender', 'hb'); j = await waitJob(HI.installAndOpen('hb').jobId); assert.ok(j.result.ok); assert.ok(/blender --command extension install-file -r user_default -e .*hb-0\.0\.1\.zip/.test(fake.calls()));
   // Obsidian：复制到最近库并启用
